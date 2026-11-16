@@ -1,0 +1,5 @@
+import mongoose, { Schema, Types, model } from "mongoose";
+export interface PaymentAuditLogRecord { _id: Types.ObjectId; businessId: Types.ObjectId; transactionId: Types.ObjectId; actorId: Types.ObjectId; action: string; details?: Record<string, unknown>; createdAt: Date }
+const PaymentAuditLogSchema = new Schema<PaymentAuditLogRecord>({ businessId: { type: Schema.Types.ObjectId, required: true, index: true }, transactionId: { type: Schema.Types.ObjectId, ref: "PaymentTransaction", required: true, index: true }, actorId: { type: Schema.Types.ObjectId, ref: "User", required: true }, action: { type: String, required: true, maxlength: 80 }, details: { type: Schema.Types.Mixed } }, { timestamps: { createdAt: true, updatedAt: false }, collection: "paymentauditlogs" });
+PaymentAuditLogSchema.index({ businessId: 1, createdAt: -1 });
+export const PaymentAuditLog = (mongoose.models.PaymentAuditLog as mongoose.Model<PaymentAuditLogRecord> | undefined) ?? model<PaymentAuditLogRecord>("PaymentAuditLog", PaymentAuditLogSchema);

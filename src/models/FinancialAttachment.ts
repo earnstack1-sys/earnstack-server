@@ -1,0 +1,7 @@
+import mongoose, { Schema, model, Types } from "mongoose";
+
+export interface FinancialAttachmentRecord { _id: Types.ObjectId; businessId: Types.ObjectId; expenseId: Types.ObjectId; fileName: string; mimeType: "application/pdf" | "image/jpeg" | "image/png"; size: number; sha256: string; data: Buffer; uploadedBy: Types.ObjectId; createdAt: Date }
+const FinancialAttachmentSchema = new Schema<FinancialAttachmentRecord>({ businessId: { type: Schema.Types.ObjectId, ref: "Business", required: true }, expenseId: { type: Schema.Types.ObjectId, ref: "Expense", required: true }, fileName: { type: String, required: true, maxlength: 180 }, mimeType: { type: String, enum: ["application/pdf", "image/jpeg", "image/png"], required: true }, size: { type: Number, required: true, min: 1, max: 10 * 1024 * 1024 }, sha256: { type: String, required: true, maxlength: 64 }, data: { type: Buffer, required: true, select: false }, uploadedBy: { type: Schema.Types.ObjectId, ref: "User", required: true } }, { timestamps: { createdAt: true, updatedAt: false }, collection: "financialattachments" });
+FinancialAttachmentSchema.index({ businessId: 1, expenseId: 1, createdAt: -1 });
+FinancialAttachmentSchema.index({ businessId: 1, expenseId: 1, sha256: 1 }, { unique: true });
+export const FinancialAttachment = (mongoose.models.FinancialAttachment as mongoose.Model<FinancialAttachmentRecord> | undefined) ?? model<FinancialAttachmentRecord>("FinancialAttachment", FinancialAttachmentSchema);

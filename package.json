@@ -1,0 +1,40 @@
+{
+  "name": "earnstack-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "test": "tsx --test src/config/mongo-uri.test.ts src/config/subscription-plans.test.ts src/services/invoice-calculation.service.test.ts src/services/inventory.service.test.ts src/models/inventory-indexes.test.ts src/services/finance.service.test.ts src/models/finance-indexes.test.ts src/services/staff-permissions.test.ts src/models/staff-management-indexes.test.ts src/services/store-slug.service.test.ts src/models/store-indexes.test.ts src/services/developer-api-key.service.test.ts src/models/developer-api-indexes.test.ts src/services/wallet-transaction.service.test.ts src/utils/marketing-credential-crypto.test.ts src/modules/business-intelligence/business-intelligence.analytics.service.test.ts src/modules/admin/admin.permissions.test.ts src/modules/admin/admin.data.controller.test.ts src/services/subscription-promotion-pricing.test.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node loader.cjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "migrate:subscriptions": "tsx src/scripts/migrate-subscriptions.ts",
+    "admin:bootstrap": "tsx src/scripts/bootstrap-platform-admin.ts"
+  },
+  "dependencies": {
+    "@react-pdf/renderer": "^4.9.0",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^5.3.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "mongoose": "^9.0.1",
+    "pino": "^9.6.0",
+    "pino-http": "^10.4.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "@types/pino-http": "^5.8.4",
+    "@types/react": "^19.3.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

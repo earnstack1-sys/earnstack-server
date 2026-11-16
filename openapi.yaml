@@ -1,0 +1,639 @@
+openapi: 3.1.0
+info:
+  title: EarnStack API
+  version: 1.0.0
+  description: Independent API for the EarnStack web and mobile clients.
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      summary: Check API health
+      responses:
+        "200": { description: API process is healthy }
+  /ready:
+    get:
+      security: []
+      summary: Check database readiness
+      responses:
+        "200": { description: API and database are ready }
+        "503": { description: Database is unavailable }
+  /store/{slug}:
+    get:
+      security: []
+      summary: Get a published public storefront and its catalogue
+      parameters:
+        - in: path
+          name: slug
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Public store details and published products }
+        "404": { description: Store not found or unavailable }
+  /store/{slug}/orders:
+    post:
+      security: []
+      summary: Submit a public storefront checkout
+      parameters:
+        - in: path
+          name: slug
+          required: true
+          schema: { type: string }
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 200 }
+      responses:
+        "201": { description: Order created }
+        "409": { description: Stock, coupon, or idempotency conflict }
+  /business/store:
+    get:
+      summary: Get the business storefront settings and URLs
+      responses:
+        "200": { description: Store configuration }
+    patch:
+      summary: Update storefront settings and publication status
+      responses:
+        "200": { description: Store configuration updated }
+  /business/store/slug:
+    patch:
+      summary: Change the public storefront slug
+      responses:
+        "200": { description: Store slug updated; previous slug redirects }
+        "409": { description: Slug unavailable }
+  /business/store/orders:
+    get:
+      summary: List business storefront orders
+      responses:
+        "200": { description: Paginated business orders }
+  /business/store/orders/{id}:
+    get:
+      summary: Get a business storefront order
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Order details }
+        "404": { description: Order not found }
+    patch:
+      summary: Advance or cancel a storefront order
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Order updated }
+        "409": { description: Invalid order transition }
+  /business/store/discounts:
+    get:
+      summary: List business storefront discount codes
+      responses:
+        "200": { description: Discount codes }
+    post:
+      summary: Create a storefront discount code
+      responses:
+        "201": { description: Discount code created }
+        "409": { description: Duplicate discount code }
+  /business/store/discounts/{id}:
+    delete:
+      summary: Deactivate a storefront discount code
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Discount code deactivated }
+        "404": { description: Discount code not found }
+  /business/store/analytics:
+    get:
+      summary: Get storefront sales and order analytics
+      responses:
+        "200": { description: Store analytics for the requested period }
+  /invoices:
+    get:
+      summary: List business invoices
+      parameters:
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string, enum: [draft, issued, cancelled, void] }
+      responses:
+        "200": { description: Paginated invoices for the authenticated business }
+    post:
+      summary: Create a structured invoice draft
+      responses:
+        "201": { description: Invoice draft created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /invoices/preview:
+    post:
+      summary: Render a live invoice PDF preview
+      responses:
+        "200": { description: Invoice preview PDF, content: application/pdf }
+  /invoices/{id}/payments:
+    post:
+      summary: Record an idempotent partial or final payment
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Payment recorded and invoice balance updated }
+        "409": { description: Balance changed or invoice is not payable }
+  /invoices/quotes:
+    get:
+      summary: List business quotations
+      responses:
+        "200": { description: Quotations for the authenticated business }
+    post:
+      summary: Create a quotation draft
+      responses:
+        "201": { description: Quotation created }
+  /public/invoices/{token}:
+    get:
+      security: []
+      summary: View an invoice using its secure public token
+      responses:
+        "200": { description: Public invoice data }
+        "404": { description: Invoice not found }
+  /inventory/products:
+    get:
+      summary: List business products with live stock totals
+      responses:
+        "200": { description: Paginated business-scoped product catalogue }
+    post:
+      summary: Create a product and its variants
+      responses:
+        "201": { description: Product created; stock starts at zero until a movement is posted }
+        "409": { description: SKU or barcode already exists in this business }
+  /inventory/products/{id}:
+    get:
+      summary: Get product, warehouse balances, and recent posted movements
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Product details and stock history }
+        "404": { description: Product not found }
+    patch:
+      summary: Update a product while preserving variant IDs and historical stock
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Product updated }
+        "409": { description: Variant has stock or movement history }
+  /inventory/categories:
+    get:
+      summary: List product categories
+      responses:
+        "200": { description: Business categories with product counts }
+    post:
+      summary: Create a product category or subcategory
+      responses:
+        "201": { description: Category created }
+  /inventory/warehouses:
+    get:
+      summary: List warehouses; create the business default when needed
+      responses:
+        "200": { description: Active business warehouses }
+    post:
+      summary: Create an additional warehouse
+      responses:
+        "201": { description: Warehouse created }
+  /inventory/stock/receive:
+    post:
+      summary: Receive stock and record an immutable movement
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Stock receipt posted }
+        "409": { description: Idempotency conflict or invalid stock state }
+  /inventory/stock/issue:
+    post:
+      summary: Issue stock with a conditional balance update
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Stock issue posted }
+        "409": { description: Insufficient stock or idempotency conflict }
+  /inventory/stock:
+    get:
+      summary: List warehouse-specific stock balances
+      responses:
+        "200": { description: Stock balances with product and warehouse details }
+  /inventory/stock/summary:
+    get:
+      summary: Get real inventory totals and low-stock alerts
+      responses:
+        "200": { description: Filterable inventory overview }
+  /inventory/movements:
+    get:
+      summary: Search immutable posted stock movements
+      responses:
+        "200": { description: Filtered, paginated inventory ledger }
+  /inventory/settings:
+    get:
+      summary: Get business inventory settings
+      responses:
+        "200": { description: Current inventory settings }
+    patch:
+      summary: Update inventory settings (business admin only)
+      responses:
+        "200": { description: Settings updated }
+  /contact:
+    post:
+      security: []
+      summary: Submit a contact message
+      responses:
+        "200": { description: Message accepted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { description: Rate limit exceeded }
+  /auth/signup:
+    post:
+      security: []
+      summary: Register a business admin
+      responses:
+        "201": { description: Account created and verification sent }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /auth/verify-with-code:
+    post:
+      security: []
+      summary: Verify an email using its code
+      responses:
+        "200": { description: Email verified }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /auth/verify-email:
+    get:
+      security: []
+      summary: Verify an email using its link token
+      parameters:
+        - in: query
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Email verified }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /auth/resend-verification-code:
+    post:
+      security: []
+      summary: Resend the email verification code
+      responses:
+        "200": { description: Verification code sent }
+  /auth/resend-verification:
+    post:
+      security: []
+      summary: Resend the email verification link
+      responses:
+        "200": { description: Verification link sent }
+  /auth/forgot-password:
+    post:
+      security: []
+      summary: Request a password reset
+      responses:
+        "200": { description: Reset instructions sent when the account exists }
+  /auth/reset-password:
+    post:
+      security: []
+      summary: Reset a password using its token
+      responses:
+        "200": { description: Password reset }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /auth/login:
+    post:
+      security: []
+      summary: Sign in with email and password
+      responses:
+        "200": { description: Access token and public user; refresh token is set in an HttpOnly cookie for web clients }
+        "401": { description: Invalid credentials }
+  /auth/staff-login:
+    post:
+      security: []
+      summary: Sign in as staff
+      responses:
+        "200": { description: Access token and public user }
+        "401": { description: Invalid credentials }
+  /auth/support-pin:
+    post:
+      security: []
+      summary: Sign in using a support PIN
+      responses:
+        "200": { description: Access token and public user }
+        "401": { description: Invalid credentials }
+  /auth/refresh:
+    post:
+      security: []
+      summary: Rotate a refresh token and issue a new access token
+      responses:
+        "200": { description: New access token; refresh credential rotated }
+        "401": { description: Refresh token is invalid or expired }
+  /auth/logout:
+    post:
+      security: []
+      summary: Revoke the current refresh session
+      responses:
+        "200": { description: Session revoked }
+  /auth/session:
+    get:
+      summary: Get the authenticated user session
+      responses:
+        "200": { description: Public user session }
+        "401": { description: Authentication required }
+  /auth/change-password:
+    post:
+      summary: Change the authenticated user's password
+      responses:
+        "200": { description: Password changed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /user/me:
+    get:
+      summary: Get the current business profile and dashboard data
+      responses:
+        "200": { description: Profile and business data }
+    put:
+      summary: Update the current business profile
+      responses:
+        "200": { description: Profile updated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      summary: Delete the current business account
+      responses:
+        "200": { description: Account deleted }
+  /user/upload-logo:
+    post:
+      summary: Upload a business logo
+      responses:
+        "200": { description: Logo uploaded and business updated }
+        "503": { description: Cloudinary is not configured }
+  /security/generate-pin:
+    post:
+      summary: Generate a temporary support login PIN
+      responses:
+        "200": { description: PIN generated }
+  /business:
+    get:
+      summary: Get the current business
+      responses:
+        "200": { description: Business profile }
+    post:
+      summary: Create or complete business onboarding
+      responses:
+        "201": { description: Business created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /business/customer:
+    get:
+      summary: List business customers
+      responses:
+        "200": { description: Customer list }
+    post:
+      summary: Add a customer and wallet
+      responses:
+        "201": { description: Customer created }
+    put:
+      summary: Update a customer
+      responses:
+        "200": { description: Customer updated }
+    patch:
+      summary: Get customer details and wallet
+      responses:
+        "200": { description: Customer details }
+    delete:
+      summary: Delete a customer and related wallet records
+      responses:
+        "200": { description: Customer deleted }
+  /business/customer/{id}:
+    get:
+      summary: Get customer details
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+      responses:
+        "200": { description: Customer details }
+  /business/customer/{id}/wallet:
+    get:
+      summary: Get a customer's wallet
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+      responses:
+        "200": { description: Wallet }
+  /business/customer/{id}/transactions:
+    get:
+      summary: List a customer's transactions
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+      responses:
+        "200": { description: Transaction list }
+  /business/wallet:
+    get:
+      summary: List business wallets
+      responses:
+        "200": { description: Wallet list and total balance }
+  /business/transactions:
+    get:
+      summary: List business wallet transactions
+      responses:
+        "200": { description: Transaction list }
+  /business/wallet/transaction:
+    post:
+      summary: Apply a wallet debit or cashback credit
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "200": { description: Transaction and updated wallet; a replay returns the original transaction }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { description: Idempotency key was used with a different request }
+  /business/staff:
+    get:
+      summary: List staff for the business owner or team managers
+      responses:
+        "200": { description: Staff list }
+        "403": { description: Staff roles without team management access are denied }
+    post:
+      summary: Add a standard staff member; team managers cannot assign roles
+      responses:
+        "201": { description: Staff created }
+    put:
+      summary: Update a staff member
+      responses:
+        "200": { description: Staff updated }
+    delete:
+      summary: Remove a staff member and revoke their sessions; team managers cannot remove managers
+      responses:
+        "200": { description: Staff removed }
+  /business/staff/role:
+    patch:
+      summary: Assign STAFF or ADMIN team role (business owner only; role changes revoke sessions)
+      responses:
+        "200": { description: Staff role updated }
+        "403": { description: Team managers and staff cannot assign roles }
+  /business/staff/activity:
+    get:
+      summary: Read business-scoped staff change and leave activity history
+      responses:
+        "200": { description: Read-only activity history }
+  /business/staff/leaves:
+    get:
+      summary: List own leave requests or business requests for managers
+      responses:
+        "200": { description: Leave requests }
+    post:
+      summary: Submit a leave request as a staff member
+      responses:
+        "201": { description: Leave request submitted }
+  /business/staff/leaves/{id}/decision:
+    patch:
+      summary: Approve or reject a pending leave request as a business owner or team manager
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Leave request decided }
+        "403": { description: Staff cannot decide leave requests or approve their own }
+  /business/cashback:
+    get:
+      summary: Get cashback settings
+      responses:
+        "200": { description: Cashback settings }
+    post:
+      summary: Update cashback settings
+      responses:
+        "200": { description: Cashback settings updated }
+  /business/cashback-analytics:
+    get:
+      summary: Get cashback analytics
+      responses:
+        "200": { description: Cashback analytics }
+  /business/analytics:
+    get:
+      summary: Get business analytics
+      responses:
+        "200": { description: Business analytics }
+  /business/campaigns:
+    post:
+      summary: Queue a campaign for selected business customers
+      responses:
+        "200": { description: Email jobs queued }
+  /business/campaigns/{id}:
+    post:
+      summary: Start or schedule a campaign
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+      responses:
+        "200": { description: Campaign scheduled or started }
+  /business/campaigns/{id}/resend:
+    post:
+      summary: Resend through the configured campaign delivery service
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+      responses:
+        "200": { description: Campaign resend started }
+        "503": { description: External campaign delivery is not configured }
+  /business/campaigns/{id}/edit:
+    put:
+      summary: Edit a pending campaign
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+      responses:
+        "200": { description: Campaign updated }
+  /business/campaigns/{id}/delete:
+    delete:
+      summary: Delete a campaign
+      parameters:
+        - $ref: "#/components/parameters/ObjectId"
+      responses:
+        "200": { description: Campaign deleted }
+  /business/campaigns/unsubscribe:
+    get:
+      security: []
+      summary: Unsubscribe an email address from campaign mail
+      parameters:
+        - in: query
+          name: email
+          required: true
+          schema: { type: string, format: email }
+      responses:
+        "200": { description: HTML unsubscribe confirmation }
+  /subscriptions/me:
+    get:
+      summary: Get the current business subscription
+      responses:
+        "200": { description: Subscription }
+        "404": { description: No subscription found }
+  /subscriptions/create:
+    post:
+      summary: Activate the free subscription for the current business
+      responses:
+        "201": { description: Subscription created }
+  /platform/paystack:
+    post:
+      summary: Verify a Paystack platform-debt payment
+      responses:
+        "200": { description: Payment verified and account restored }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /platform/calculate-weekly:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Calculate weekly platform earnings (cron secret required)
+      responses:
+        "200": { description: Earnings calculated }
+        "401": { description: Invalid cron secret }
+  /platform/enforce-block:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Enforce platform debt blocks (cron secret required)
+      responses:
+        "200": { description: Account blocks enforced }
+        "401": { description: Invalid cron secret }
+  /webhooks/ses:
+    post:
+      security: []
+      summary: Receive signed SES/SNS notifications
+      responses:
+        "200": { description: Notification accepted }
+        "403": { description: SNS signature or topic validation failed }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ObjectId:
+      in: path
+      name: id
+      required: true
+      schema: { type: string, pattern: "^[a-fA-F0-9]{24}$" }
+  responses:
+    BadRequest:
+      description: Request validation failed
