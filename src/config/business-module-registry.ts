@@ -222,7 +222,7 @@ export const BUSINESS_MODULES: BusinessModuleDefinition[] = [
     description: "Process in-person sales from a checkout workspace.",
     department: "Sales & Commerce",
     icon: "ScanLine",
-    route: null,
+    route: "/dashboard/pos",
     dependencies: ["products"],
     recommendedBusinessTypes: [
       "retail_fashion",
@@ -230,7 +230,7 @@ export const BUSINESS_MODULES: BusinessModuleDefinition[] = [
       "beauty_services",
     ],
     defaultEnabled: false,
-    available: false,
+    available: true,
     subscriptionRequirement: null,
   },
   // {
@@ -331,12 +331,17 @@ export const BUSINESS_MODULES: BusinessModuleDefinition[] = [
   {
     id: "developer_api",
     name: "API & Integrations",
-    description: "Connect external applications to your EarnStack business securely.",
+    description:
+      "Connect external applications to your EarnStack business securely.",
     department: "Developer Tools",
     icon: "Code2",
     route: "/dashboard/developers",
     dependencies: [],
-    recommendedBusinessTypes: ["online_business", "retail_fashion", "restaurant_food"],
+    recommendedBusinessTypes: [
+      "online_business",
+      "retail_fashion",
+      "restaurant_food",
+    ],
     defaultEnabled: false,
     available: true,
     subscriptionRequirement: null,
@@ -433,18 +438,35 @@ export function getDashboardActiveModules(
   optionalLimit: number | "all" = MAX_ACTIVE_OPTIONAL_MODULES,
   entitledModules?: readonly string[],
 ): string[] {
-  const active = new Set([...activeModules, ...DEFAULT_BUSINESS_MODULES, ...SYSTEM_MANAGED_BUSINESS_MODULES]);
+  const active = new Set([
+    ...activeModules,
+    ...DEFAULT_BUSINESS_MODULES,
+    ...SYSTEM_MANAGED_BUSINESS_MODULES,
+  ]);
   const entitled = entitledModules ? new Set(entitledModules) : undefined;
-  const optionalModules = BUSINESS_MODULES
-    .filter((module) => module.available && !module.defaultEnabled && !module.systemManaged && active.has(module.id) && (!entitled || entitled.has(module.id)))
+  const optionalModules = BUSINESS_MODULES.filter(
+    (module) =>
+      module.available &&
+      !module.defaultEnabled &&
+      !module.systemManaged &&
+      active.has(module.id) &&
+      (!entitled || entitled.has(module.id)),
+  )
     .slice(0, optionalLimit === "all" ? undefined : optionalLimit)
     .map((module) => module.id);
-  return [...DEFAULT_BUSINESS_MODULES, ...SYSTEM_MANAGED_BUSINESS_MODULES, ...optionalModules];
+  return [
+    ...DEFAULT_BUSINESS_MODULES,
+    ...SYSTEM_MANAGED_BUSINESS_MODULES,
+    ...optionalModules,
+  ];
 }
 
 export function recommendedBusinessModules(category?: string) {
   return BUSINESS_MODULES.filter(
-    (module) => !module.systemManaged && category && module.recommendedBusinessTypes.includes(category),
+    (module) =>
+      !module.systemManaged &&
+      category &&
+      module.recommendedBusinessTypes.includes(category),
   ).map((module) => module.id);
 }
 export function findBusinessModule(id: string) {

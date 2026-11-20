@@ -33,10 +33,13 @@ export const createWalletTransaction: RequestHandler = async (req, res) => {
     amount,
     type,
     idempotencyKey,
+    ...(req.header("X-Client-Type")?.toLowerCase() === "mobile" ? { notificationChannel: "mobile" as const } : {}),
   });
   res.json({
     success: true,
-    message: "Transaction successful",
+    message: type === "credit" && result.cashbackAmount <= 0
+      ? "Purchase recorded, but no cashback was added. Set a cashback rate or add a range that covers this purchase amount in Cashback Settings."
+      : "Transaction successful",
     transaction: result.transaction,
     wallet: result.wallet,
   });

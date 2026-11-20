@@ -38,6 +38,7 @@ export interface IBusiness {
   sellsOnline?: boolean;
   hasMultipleBranches?: boolean;
   currency?: string;
+  posReceiptTemplate?: "classic" | "modern" | "elegant" | "bold" | "compact";
   activeModules: string[];
   recommendedModules: string[];
   onboardingStatus?: "in_progress" | "completed";
@@ -76,6 +77,7 @@ const BusinessSchema = new Schema<IBusiness>(
     sellsOnline: { type: Boolean, default: false },
     hasMultipleBranches: { type: Boolean, default: false },
     currency: { type: String, default: "NGN" },
+    posReceiptTemplate: { type: String, enum: ["classic", "modern", "elegant", "bold", "compact"], default: "classic" },
     activeModules: { type: [String], default: ["cashback", "invoices"] },
     recommendedModules: { type: [String], default: [] },
     onboardingStatus: { type: String, enum: ["in_progress", "completed"], default: "in_progress" },

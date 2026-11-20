@@ -5,6 +5,7 @@ import { WalletTransaction } from "../models/WalletTransaction.js";
 import { Business } from "../models/Business.js";
 import { z } from "zod";
 import { getBusinessEntitlements, getCustomerLimit } from "../services/subscription.service.js";
+import { env } from "../config/env.js";
 
 const allowed = (req: Parameters<RequestHandler>[0]) =>
   req.auth?.role === UserRole.BUSINESS_ADMIN || req.auth?.role === UserRole.STAFF;
@@ -54,7 +55,13 @@ export const getCashbackSettings: RequestHandler = async (req, res) => {
   if (req.auth?.role !== UserRole.BUSINESS_ADMIN || !req.auth.businessId) { res.status(403).json({ error: "Business owner access is required" }); return; }
   const business = await Business.findOne().where("_id").equals(req.auth.businessId).select("cashbackType cashbackPercent cashbackRanges");
   if (!business) { res.status(404).json({ error: "Business not found" }); return; }
-  res.json({ cashbackSettings: { cashbackType: business.cashbackType, cashbackPercent: business.cashbackPercent, cashbackRanges: business.cashbackRanges } });
+  res.json({
+    cashbackSettings: { cashbackType: business.cashbackType, cashbackPercent: business.cashbackPercent, cashbackRanges: business.cashbackRanges },
+    whatsappNotifications: {
+      configured: Boolean(env.EARNSTACK_WHATSAPP_ACCESS_TOKEN && env.EARNSTACK_WHATSAPP_PHONE_NUMBER_ID),
+      sender: "EarnStack",
+    },
+  });
 };
 
 export const updateCashbackSettings: RequestHandler = async (req, res) => {

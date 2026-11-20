@@ -14,6 +14,7 @@ export interface InvoiceSnapshot {
   purchaseOrderNumber?: string;
   customerId?: Types.ObjectId;
   customerSnapshot: Record<string, unknown>;
+  cashbackSnapshot?: { balance: number; currency: string; asOf: Date };
   senderSnapshot: Record<string, unknown>;
   issueDate: Date;
   dueDate: Date;
@@ -108,6 +109,7 @@ const InvoiceSchema = new Schema<InvoiceSnapshot>({
   purchaseOrderNumber: { type: String, trim: true, maxlength: 100 },
   customerId: { type: Schema.Types.ObjectId, ref: "User", index: true },
   customerSnapshot: { type: PartySnapshotSchema, required: true },
+  cashbackSnapshot: { type: new Schema({ balance: { type: Number, required: true, min: 0 }, currency: { type: String, required: true, minlength: 3, maxlength: 3 }, asOf: { type: Date, required: true } }, { _id: false }) },
   senderSnapshot: { type: PartySnapshotSchema, required: true },
   issueDate: { type: Date, required: true },
   dueDate: { type: Date, required: true },

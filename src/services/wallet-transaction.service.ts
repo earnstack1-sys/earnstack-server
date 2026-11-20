@@ -4,8 +4,10 @@ import { Business } from "../models/Business.js";
 import { User, UserRole } from "../models/User.js";
 import { Wallet } from "../models/Wallet.js";
 import { WalletTransaction } from "../models/WalletTransaction.js";
-import { sendEmail } from "./email.service.js";
+import { businessEmailFrom, escapeEmailHtml, renderEmail, sendEmail } from "./email.service.js";
 import { ApiError } from "../utils/ApiError.js";
+import { logger } from "../config/logger.js";
+import { sendEarnStackCashbackWhatsAppMessage } from "./marketing-integration.service.js";
 
 export type WalletTransactionType = "credit" | "debit";
 
@@ -29,6 +31,7 @@ export async function processWalletTransaction(input: {
   type: WalletTransactionType;
   idempotencyKey: string;
   description?: string;
+  notificationChannel?: "mobile";
 }) {
   const { businessId, customerId, amount, type, idempotencyKey, description } = input;
   const [customer, business] = await Promise.all([
@@ -114,23 +117,39 @@ export async function processWalletTransaction(input: {
   if (!sameRequest)
     throw new ApiError(409, "Idempotency-Key was already used for a different transaction", "IDEMPOTENCY_CONFLICT");
 
-  if (created && type === "credit" && customer.email) {
-    const money = (value: number) => value.toLocaleString("en-NG");
+  if (created && type === "credit" && cashbackAmount > 0 && customer.email) {
+    const money = (value: number) => new Intl.NumberFormat("en-NG", {
+      style: "currency",
+      currency: "NGN",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
+    const detailRow = (label: string, value: number, emphasize = false) =>
+      `<tr><td style="padding:12px 0;color:${emphasize ? "#191d26" : "#596273"};font-size:14px;font-weight:${emphasize ? "700" : "400"}">${label}</td><td align="right" style="padding:12px 0;color:${emphasize ? "#c65328" : "#191d26"};font-size:${emphasize ? "18px" : "14px"};font-weight:700">${money(value)}</td></tr>`;
     void sendEmail({
       to: customer.email,
+      from: businessEmailFrom(business.name),
       subject: `You earned cashback at ${business.name}`,
-      html: `<h2>Cashback earned</h2><p>Hi ${escapeHtml(customer.name)},</p><p>You earned <strong>₦${money(cashbackAmount)}</strong> from your purchase at <strong>${escapeHtml(business.name)}</strong>.</p><p>Purchase amount: ₦${money(amount)}</p>`,
+      html: renderEmail({
+        title: "Cashback earned",
+        recipientName: customer.name,
+        businessName: business.name,
+        contentHtml: `<p style="margin:0 0 20px">Your purchase earned you cashback. It has been added to your EarnStack wallet.</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#fff7ed;padding:0 16px"><tbody>${detailRow("Cashback added", cashbackAmount, true)}${detailRow("Purchase amount", amount)}${detailRow("Wallet balance", updatedWallet.balance)}</tbody></table><p style="margin:18px 0 0;color:#596273;font-size:13px">Thank you for shopping with ${escapeEmailHtml(business.name)}.</p>`,
+      }),
     }).catch(() => undefined);
+  }
+  if (created && input.notificationChannel === "mobile" && customer.whatsappOptIn === true
+      && ((type === "credit" && cashbackAmount > 0) || type === "debit")) {
+    void sendEarnStackCashbackWhatsAppMessage({
+      customer: { name: customer.name, phone: customer.phone, whatsappOptIn: customer.whatsappOptIn },
+      businessName: business.name,
+      transactionType: type,
+      cashbackAmount,
+      purchaseAmount: amount,
+      walletBalance: updatedWallet.balance,
+      currency: business.currency,
+    }).catch((error) => logger.warn({ err: error, businessId, customerId, transactionId: transaction._id.toString() }, "EarnStack cashback WhatsApp notification failed"));
   }
   return { wallet: updatedWallet, transaction, cashbackAmount, created };
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        character
-      ]!,
-  );
-}

@@ -5,7 +5,7 @@ import {
   encryptMarketingCredential,
 } from "../utils/marketing-credential-crypto.js";
 
-const GRAPH_API_VERSION = "v21.0";
+const GRAPH_API_VERSION = "v27.0";
 
 export function getMarketingEncryptionKey(): string {
   if (!env.MARKETING_CREDENTIAL_ENCRYPTION_KEY) {
@@ -122,4 +122,86 @@ export async function getBusinessMarketingIntegration(businessId: string) {
   return BusinessMarketingIntegration.findOne({ businessId }).select(
     "+emailApiKeyEncrypted +whatsappAccessTokenEncrypted",
   );
+}
+
+export async function sendEarnStackCashbackWhatsAppMessage(input: {
+  customer: { name: string; phone?: string; whatsappOptIn?: boolean };
+  businessName: string;
+  transactionType: "credit" | "debit";
+  cashbackAmount: number;
+  purchaseAmount: number;
+  walletBalance: number;
+  currency?: string;
+}): Promise<void> {
+  const { customer } = input;
+  const token = env.EARNSTACK_WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = env.EARNSTACK_WHATSAPP_PHONE_NUMBER_ID;
+  if (
+    customer.whatsappOptIn !== true ||
+    !customer.phone ||
+    !token ||
+    !phoneNumberId
+  )
+    return;
+  const digits = customer.phone.replace(/\D/g, "");
+  const phone =
+    digits.startsWith("0") && digits.length === 11
+      ? `234${digits.slice(1)}`
+      : digits;
+  if (phone.length < 8 || phone.length > 15)
+    throw new Error("Customer phone number is not valid for WhatsApp delivery");
+  const currency = input.currency || "NGN";
+  const money = (value: number) =>
+    new Intl.NumberFormat("en-NG", {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(value);
+  const isCredit = input.transactionType === "credit";
+  const parameters = isCredit
+    ? [
+        customer.name,
+        input.businessName,
+        money(input.cashbackAmount),
+        money(input.purchaseAmount),
+        money(input.walletBalance),
+      ]
+    : [
+        customer.name,
+        input.businessName,
+        money(input.purchaseAmount),
+        money(input.walletBalance),
+      ];
+  const templateName = isCredit
+    ? env.EARNSTACK_WHATSAPP_CASHBACK_CREDIT_TEMPLATE
+    : env.EARNSTACK_WHATSAPP_CASHBACK_DEBIT_TEMPLATE;
+  const response = await fetch(
+    `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: phone,
+        type: "template",
+        template: {
+          name: templateName,
+          language: { code: env.EARNSTACK_WHATSAPP_TEMPLATE_LANGUAGE },
+          components: [
+            {
+              type: "body",
+              parameters: parameters.map((text) => ({ type: "text", text })),
+            },
+          ],
+        },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  if (!response.ok)
+    throw new Error(`WhatsApp delivery failed (HTTP ${response.status})`);
 }

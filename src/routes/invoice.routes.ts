@@ -1,7 +1,7 @@
 import express, { Router } from "express";
 import { authenticate } from "../middleware/authenticate.js";
 import { requireBusinessModule } from "../middleware/require-business-module.js";
-import { acceptPublicQuote, cancelInvoice, convertQuote, createInvoice, createPublicLink, createQuote, deleteInvoice, duplicateInvoice, getInvoice, getInvoiceAnalytics, getInvoiceAudit, getInvoicePayments, getInvoicePdf, getPublicInvoice, getPublicInvoicePdf, getPublicQuote, issueInvoice, issueQuote, listInvoiceTemplates, listInvoices, listQuotes, previewInvoicePdf, recordPayment, reviseInvoice, sendInvoice, updateInvoice, updateInvoiceReminders, uploadInvoiceAttachment } from "../controllers/invoice.controller.js";
+import { acceptPublicQuote, cancelInvoice, convertQuote, createInvoice, createPublicLink, createQuote, deleteInvoice, deleteSavedInvoiceItem, duplicateInvoice, getInvoice, getInvoiceAnalytics, getInvoiceAudit, getInvoicePayments, getInvoicePdf, getPublicInvoice, getPublicInvoicePdf, getPublicQuote, issueInvoice, issueQuote, listInvoiceTemplates, listInvoices, listQuotes, listSavedInvoiceItems, previewInvoicePdf, recordPayment, reviseInvoice, saveInvoiceItem, sendInvoice, updateInvoice, updateInvoiceReminders, uploadInvoiceAttachment } from "../controllers/invoice.controller.js";
 
 export const invoiceRouter = Router();
 export const publicInvoiceRouter = Router();
@@ -14,6 +14,9 @@ publicInvoiceRouter.post("/quotes/:token/accept", acceptPublicQuote);
 invoiceRouter.use(authenticate);
 invoiceRouter.use(requireBusinessModule("invoices"));
 invoiceRouter.get("/templates", listInvoiceTemplates);
+invoiceRouter.get("/saved-items", listSavedInvoiceItems);
+invoiceRouter.post("/saved-items", saveInvoiceItem);
+invoiceRouter.delete("/saved-items/:itemId", deleteSavedInvoiceItem);
 invoiceRouter.post("/attachments", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "5mb" }), uploadInvoiceAttachment);
 invoiceRouter.get("/quotes", listQuotes);
 invoiceRouter.post("/quotes", createQuote);

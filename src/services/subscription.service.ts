@@ -99,6 +99,7 @@ export async function getBusinessEntitlements(businessId: string | Types.ObjectI
     subscription,
     selectedModules,
     status,
+    isFreeTrial,
     entitledModules,
     maxActiveOptionalModules,
     coreModules: [...CORE_SUBSCRIPTION_MODULES],

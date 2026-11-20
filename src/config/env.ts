@@ -40,6 +40,33 @@ const envSchema = z.object({
     (value) => (value === "" ? undefined : value),
     z.string().min(32).optional(),
   ),
+  EARNSTACK_WHATSAPP_ACCESS_TOKEN: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().min(1).optional(),
+  ),
+  EARNSTACK_WHATSAPP_PHONE_NUMBER_ID: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().min(1).optional(),
+  ),
+  EARNSTACK_WHATSAPP_BUSINESS_ACCOUNT_ID: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().min(1).optional(),
+  ),
+  EARNSTACK_WHATSAPP_CASHBACK_CREDIT_TEMPLATE: z
+    .string()
+    .trim()
+    .min(1)
+    .default("earnstack_cashback_credit"),
+  EARNSTACK_WHATSAPP_CASHBACK_DEBIT_TEMPLATE: z
+    .string()
+    .trim()
+    .min(1)
+    .default("earnstack_cashback_debit"),
+  EARNSTACK_WHATSAPP_TEMPLATE_LANGUAGE: z
+    .string()
+    .trim()
+    .min(2)
+    .default("en_US"),
   DEEPSEEK_API_KEY: z.preprocess(
     (value) => (value === "" ? undefined : value),
     z.string().min(1).optional(),
@@ -75,6 +102,11 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
-export const corsOrigins = env.CORS_ORIGINS.split(",")
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+export const corsOrigins = [
+  ...new Set([
+    ...env.CORS_ORIGINS.split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    new URL(env.CLIENT_APP_URL).origin,
+  ]),
+];

@@ -39,13 +39,13 @@ export const listBusinessModules: RequestHandler = async (req, res) => {
     modules: BUSINESS_MODULES.map((module) => ({
       ...module,
       active: active.has(module.id),
-      entitled: entitlements.entitledModules.includes(module.id),
+      entitled: entitlements.isFreeTrial || entitlements.entitledModules.includes(module.id),
       recommended: recommended.has(module.id),
       systemManaged: Boolean(module.systemManaged),
     })),
     activeModules: [...active],
-    dashboardModules: entitlements.isAccessActive ? getDashboardActiveModules([...active], entitlements.maxActiveOptionalModules, entitlements.entitledModules) : [],
-    entitledModules: entitlements.entitledModules,
+    dashboardModules: entitlements.isAccessActive ? getDashboardActiveModules([...active], entitlements.maxActiveOptionalModules, entitlements.isFreeTrial ? BUSINESS_MODULES.filter((module) => module.available && !module.systemManaged).map((module) => module.id) : entitlements.entitledModules) : [],
+    entitledModules: entitlements.isFreeTrial ? BUSINESS_MODULES.filter((module) => module.available && !module.systemManaged).map((module) => module.id) : entitlements.entitledModules,
     subscriptionStatus: entitlements.status,
     subscriptionPlan: entitlements.subscription.plan,
     selectedModules: entitlements.selectedModules,
@@ -80,7 +80,7 @@ export const activateBusinessModule: RequestHandler = async (req, res) => {
     throw new ApiError(400, `${module.name} is included automatically for every business`);
   const entitlements = await getBusinessEntitlements(business._id);
   if (!entitlements.isAccessActive) throw new ApiError(402, "Your subscription has expired. Upgrade to restore access; your data remains saved.", "SUBSCRIPTION_EXPIRED");
-  if (!entitlements.entitledModules.includes(module.id)) throw new ApiError(402, "This feature is not included in your current plan. Choose three plan modules or upgrade.", "MODULE_NOT_ENTITLED");
+  if (!entitlements.isFreeTrial && !entitlements.entitledModules.includes(module.id)) throw new ApiError(402, "This feature is not included in your current plan. Choose three plan modules or upgrade.", "MODULE_NOT_ENTITLED");
   const active = new Set([
     ...(business.activeModules ?? []),
     ...DEFAULT_BUSINESS_MODULES,

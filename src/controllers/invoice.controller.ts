@@ -13,6 +13,9 @@ import { PaymentTransaction } from "../models/PaymentTransaction.js";
 import { PaymentAuditLog } from "../models/PaymentAuditLog.js";
 import { InvoiceAudit } from "../models/InvoiceAudit.js";
 import { InvoiceTemplate } from "../models/InvoiceTemplate.js";
+import { SavedInvoiceItem } from "../models/SavedInvoiceItem.js";
+import { Wallet } from "../models/Wallet.js";
+import { Business } from "../models/Business.js";
 import { User } from "../models/User.js";
 import {
   calculateInvoice,
@@ -30,6 +33,27 @@ import { logger } from "../config/logger.js";
 const objectId = (id: string) => mongoose.isValidObjectId(id);
 function routeId(value: string | string[] | undefined): string {
   return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+function invoiceInputMessage(error: z.ZodError): string {
+  const issue = error.issues[0];
+  if (!issue) return "Check the invoice details and try again.";
+  const path = issue.path.map(String);
+  const itemIndex = path[0] === "items" && /^\d+$/.test(path[1] ?? "")
+    ? Number(path[1]) + 1
+    : null;
+  if (path.join(".") === "senderSnapshot.name") return "Enter your business name for the invoice.";
+  if (path.join(".") === "customerSnapshot.name") return "Enter the customer name for the invoice.";
+  if (itemIndex !== null && path[2] === "name") return `Add a description for invoice item ${itemIndex}.`;
+  if (itemIndex !== null && path[2] === "quantity") return `Enter a quantity greater than zero for invoice item ${itemIndex}.`;
+  if (itemIndex !== null && path[2] === "unitPrice") return `Enter a valid unit price for invoice item ${itemIndex}.`;
+  if (path[0] === "items") return "Add at least one complete invoice item.";
+  if (path[0] === "issueDate" || path[0] === "dueDate") return "Choose valid issue and due dates. The due date must be on or after the issue date.";
+  if (path[0] === "templateId") return "Choose an invoice template.";
+  if (issue.code === "too_small" && issue.origin === "string") return "Complete the required text fields before saving the invoice.";
+  if (issue.code === "invalid_type") return "Check that all required invoice details and amounts are filled in.";
+  return issue.message.startsWith("Too small:") || issue.message.startsWith("Invalid input:")
+    ? "Check the invoice details and try again."
+    : issue.message;
 }
 function authScope(req: Parameters<RequestHandler>[0]) {
   if (!req.auth?.businessId)
@@ -110,6 +134,38 @@ async function validateCustomer(
       "Selected customer does not belong to this business",
       "INVALID_CUSTOMER",
     );
+}
+async function getCashbackSnapshot(input: { customerId?: string; customerSnapshot?: Record<string, unknown> }, businessId: string) {
+  const customerEmail = typeof input.customerSnapshot?.email === "string"
+    ? input.customerSnapshot.email.trim().toLowerCase()
+    : "";
+  let customer: { _id: mongoose.Types.ObjectId } | null = null;
+  if (input.customerId) {
+    customer = await User.findOne()
+      .where("_id").equals(input.customerId)
+      .where("businessId").equals(businessId)
+      .where("role").equals("CUSTOMER")
+      .select("_id").lean();
+  } else if (customerEmail) {
+    customer = await User.findOne()
+      .where("businessId").equals(businessId)
+      .where("role").equals("CUSTOMER")
+      .where("email").equals(customerEmail)
+      .select("_id").lean();
+  }
+  if (!customer) return undefined;
+  const wallet = await Wallet.findOne()
+    .where("customerId").equals(customer._id)
+    .where("businessId").equals(businessId)
+    .select("balance updatedAt").lean();
+  const business = await Business.findOne()
+    .where("_id").equals(businessId)
+    .select("currency").lean();
+  return {
+    balance: Math.max(0, Number(wallet?.balance ?? 0)),
+    currency: String(business?.currency || "NGN").toUpperCase(),
+    asOf: wallet?.updatedAt ?? new Date(),
+  };
 }
 async function findInvoice(id: string, businessId: string) {
   if (!objectId(id))
@@ -199,7 +255,7 @@ export const createInvoice: RequestHandler = async (req, res) => {
   if (!parsed.success)
     throw new ApiError(
       400,
-      parsed.error.issues[0]?.message ?? "Invalid invoice",
+      invoiceInputMessage(parsed.error),
       "INVALID_INVOICE",
     );
   await validateCustomer(parsed.data, businessId);
@@ -214,6 +270,7 @@ export const createInvoice: RequestHandler = async (req, res) => {
   const invoice = await Invoice.create({
     businessId,
     ...applyInput(parsed.data),
+    cashbackSnapshot: await getCashbackSnapshot(parsed.data, businessId),
     createdBy: actorId,
     updatedBy: actorId,
   });
@@ -285,7 +342,7 @@ export const createQuote: RequestHandler = async (req, res) => {
   if (!parsed.success)
     throw new ApiError(
       400,
-      parsed.error.issues[0]?.message ?? "Invalid quotation",
+      invoiceInputMessage(parsed.error),
       "INVALID_QUOTE",
     );
   await validateCustomer(parsed.data, businessId);
@@ -368,6 +425,10 @@ export const convertQuote: RequestHandler = async (req, res) => {
   quote.quoteStatus = "converted";
   quote.title = "Invoice";
   quote.invoiceNumber = await issueNextInvoiceNumber(businessId);
+  quote.cashbackSnapshot = await getCashbackSnapshot({
+    customerId: quote.customerId?.toString(),
+    customerSnapshot: quote.customerSnapshot,
+  }, businessId);
   quote.issuedAt = new Date();
   quote.revision += 1;
   quote.updatedBy = new mongoose.Types.ObjectId(actorId);
@@ -395,13 +456,16 @@ export const updateInvoice: RequestHandler = async (req, res) => {
   if (!parsed.success)
     throw new ApiError(
       400,
-      parsed.error.issues[0]?.message ?? "Invalid invoice",
+      invoiceInputMessage(parsed.error),
       "INVALID_INVOICE",
     );
   await validateCustomer(parsed.data, businessId);
   if (!getBuiltInTemplate(parsed.data.templateId))
     throw new ApiError(400, "Unknown invoice template", "INVALID_TEMPLATE");
-  Object.assign(invoice, applyInput(parsed.data), { updatedBy: actorId });
+  Object.assign(invoice, applyInput(parsed.data), {
+    cashbackSnapshot: await getCashbackSnapshot(parsed.data, businessId),
+    updatedBy: actorId,
+  });
   await invoice.save();
   await recordInvoiceAudit({
     invoiceId: invoice._id,
@@ -450,6 +514,10 @@ export const duplicateInvoice: RequestHandler = async (req, res) => {
   } = source;
   const invoice = await Invoice.create({
     ...copy,
+    cashbackSnapshot: await getCashbackSnapshot({
+      customerId: copy.customerId?.toString(),
+      customerSnapshot: copy.customerSnapshot,
+    }, businessId),
     invoiceNumber: undefined,
     documentStatus: "draft",
     paymentStatus: "unpaid",
@@ -485,6 +553,10 @@ export const issueInvoice: RequestHandler = async (req, res) => {
       "INVOICE_NOT_DRAFT",
     );
   invoice.invoiceNumber = await issueNextInvoiceNumber(businessId);
+  invoice.cashbackSnapshot = await getCashbackSnapshot({
+    customerId: invoice.customerId?.toString(),
+    customerSnapshot: invoice.customerSnapshot,
+  }, businessId);
   invoice.documentStatus = "issued";
   invoice.issuedAt = new Date();
   invoice.updatedBy = new mongoose.Types.ObjectId(actorId);
@@ -512,7 +584,7 @@ export const reviseInvoice: RequestHandler = async (req, res) => {
   if (!parsed.success)
     throw new ApiError(
       400,
-      parsed.error.issues[0]?.message ?? "Invalid revision",
+      invoiceInputMessage(parsed.error),
       "INVALID_INVOICE",
     );
   await validateCustomer(parsed.data, businessId);
@@ -523,6 +595,7 @@ export const reviseInvoice: RequestHandler = async (req, res) => {
     actorId,
   });
   Object.assign(invoice, applyInput(parsed.data), {
+    cashbackSnapshot: await getCashbackSnapshot(parsed.data, businessId),
     revision: invoice.revision + 1,
     updatedBy: actorId,
   });
@@ -854,7 +927,7 @@ export const previewInvoicePdf: RequestHandler = async (req, res) => {
   if (!parsed.success)
     throw new ApiError(
       400,
-      parsed.error.issues[0]?.message ?? "Invalid invoice preview",
+      invoiceInputMessage(parsed.error),
       "INVALID_INVOICE",
     );
   const requestedTemplate =
@@ -867,7 +940,12 @@ export const previewInvoicePdf: RequestHandler = async (req, res) => {
   try {
     sendPdf(
       res,
-      await renderInvoicePdf({ ...data, businessId, documentStatus: "draft" }),
+      await renderInvoicePdf({
+        ...data,
+        businessId,
+        documentStatus: "draft",
+        cashbackSnapshot: await getCashbackSnapshot(parsed.data, businessId),
+      }),
       "invoice-preview",
     );
   } catch (error) {
@@ -889,6 +967,46 @@ export const listInvoiceTemplates: RequestHandler = async (req, res) => {
     custom: await InvoiceTemplate.find({ businessId }).lean(),
   });
 };
+
+const savedInvoiceItemSchema = z.object({
+  name: z.string().trim().min(1, "Enter an item name").max(160),
+  description: z.string().trim().max(1000).optional().default(""),
+  unit: z.string().trim().max(40).optional().default("unit"),
+  unitPrice: z.number().finite().min(0).max(1_000_000_000),
+  taxRate: z.number().finite().min(0).max(100).optional().default(0),
+  taxName: z.string().trim().max(80).optional().default(""),
+  discountType: z.enum(["amount", "percent"]).optional().default("amount"),
+  discountValue: z.number().finite().min(0).optional().default(0),
+  taxInclusive: z.boolean().optional().default(false),
+});
+
+export const listSavedInvoiceItems: RequestHandler = async (req, res) => {
+  const { businessId } = authScope(req);
+  const items = await SavedInvoiceItem.find({ businessId }).sort({ name: 1, createdAt: -1 }).lean();
+  res.json({ items });
+};
+
+export const saveInvoiceItem: RequestHandler = async (req, res) => {
+  const { businessId } = authScope(req);
+  const parsed = savedInvoiceItemSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const message = issue?.path[0] === "name" ? "Enter a name before saving this item." : "Check the item price, tax and discount values.";
+    throw new ApiError(400, message, "INVALID_SAVED_INVOICE_ITEM");
+  }
+  const item = await SavedInvoiceItem.create({ businessId, ...parsed.data });
+  res.status(201).json({ item });
+};
+
+export const deleteSavedInvoiceItem: RequestHandler = async (req, res) => {
+  const { businessId } = authScope(req);
+  const id = routeId(req.params.itemId);
+  if (!objectId(id)) throw new ApiError(400, "Invalid saved item", "INVALID_SAVED_INVOICE_ITEM_ID");
+  const result = await SavedInvoiceItem.deleteOne({ _id: id, businessId });
+  if (result.deletedCount === 0) throw new ApiError(404, "Saved invoice item not found", "SAVED_INVOICE_ITEM_NOT_FOUND");
+  res.json({ deleted: true });
+};
+
 export const uploadInvoiceAttachment: RequestHandler = async (req, res) => {
   const { businessId } = authScope(req);
   if (

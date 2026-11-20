@@ -126,6 +126,7 @@ export const earnPublicCashback: RequestHandler = async (req, res) => {
       customerId: result.transaction.customerId,
       purchaseAmount: result.transaction.amount,
       cashbackEarned: result.transaction.cashbackAmount ?? 0,
+      ...(result.transaction.cashbackAmount ? {} : { cashbackNotice: "No cashback rate matched this purchase. Configure a flat rate or a range that covers the purchase amount." }),
       balance: result.wallet.balance,
       reference: parsed.data.reference,
       replayed: !result.created,

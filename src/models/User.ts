@@ -27,6 +27,8 @@ export interface IUser {
   staffTagId?: string;
 
   customerCode?: string;
+  whatsappOptIn: boolean;
+  whatsappOptInAt?: Date;
   archivedAt?: Date;
   deactivationRequestedAt?: Date;
   deletionScheduledFor?: Date;
@@ -99,6 +101,8 @@ const UserSchema = new Schema<IUser>(
       unique: true,
       sparse: true,
     },
+    whatsappOptIn: { type: Boolean, default: false },
+    whatsappOptInAt: Date,
     archivedAt: Date,
     deactivationRequestedAt: Date,
     deletionScheduledFor: Date,

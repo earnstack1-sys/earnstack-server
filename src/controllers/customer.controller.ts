@@ -15,6 +15,7 @@ const addSchema = z.object({
   name: z.string().trim().min(1).max(120),
   email: emailSchema,
   phone: z.string().trim().min(1).max(40),
+  whatsappOptIn: z.boolean().optional().default(false),
 });
 const updateSchema = z
   .object({
@@ -22,10 +23,11 @@ const updateSchema = z
     name: z.string().trim().min(1).max(120).optional(),
     email: emailSchema.optional(),
     phone: z.string().trim().min(1).max(40).optional(),
+    whatsappOptIn: z.boolean().optional(),
   })
   .refine(
     (v) =>
-      v.name !== undefined || v.email !== undefined || v.phone !== undefined,
+      v.name !== undefined || v.email !== undefined || v.phone !== undefined || v.whatsappOptIn !== undefined,
   );
 
 function authorized(req: Parameters<RequestHandler>[0]): boolean {
@@ -59,7 +61,7 @@ export const createCustomer: RequestHandler = async (req, res) => {
   ]);
   if (!business) { res.status(404).json({ error: "Business not found" }); return; }
   const limit = getCustomerLimit(entitlements.subscription.plan);
-  const { name, email, phone } = parsed.data;
+  const { name, email, phone, whatsappOptIn } = parsed.data;
   const session = await mongoose.startSession();
   let customer: InstanceType<typeof User> | undefined;
   let quotaError: { currentCustomers: number; customerLimit: number } | undefined;
@@ -83,6 +85,8 @@ export const createCustomer: RequestHandler = async (req, res) => {
         name,
         email: email.toLowerCase(),
         phone,
+        whatsappOptIn,
+        ...(whatsappOptIn ? { whatsappOptInAt: new Date() } : {}),
         role: UserRole.CUSTOMER,
         businessId: lockedBusiness._id,
         createdBy: req.auth!.userId,
@@ -150,7 +154,11 @@ export const updateCustomer: RequestHandler = async (req, res) => {
   }
   const parsed = updateSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ success: false, error: "Invalid customer details" });
+    res.status(400).json({
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid customer details",
+      details: parsed.error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message })),
+    });
     return;
   }
   const { customerId, ...fields } = parsed.data;
@@ -192,6 +200,10 @@ export const updateCustomer: RequestHandler = async (req, res) => {
   if (fields.name !== undefined) customer.name = fields.name;
   if (fields.email !== undefined) customer.email = fields.email.toLowerCase();
   if (fields.phone !== undefined) customer.phone = fields.phone;
+  if (fields.whatsappOptIn !== undefined) {
+    customer.whatsappOptIn = fields.whatsappOptIn;
+    customer.whatsappOptInAt = fields.whatsappOptIn ? customer.whatsappOptInAt ?? new Date() : undefined;
+  }
   await customer.save();
   res.json({
     success: true,

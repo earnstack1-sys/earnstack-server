@@ -111,6 +111,25 @@ function Totals({ invoice, colors, layout }: { invoice: PdfInvoice; colors: Colo
   </View>;
 }
 
+function CashbackBalance({ invoice, colors }: { invoice: PdfInvoice; colors: ColorSet }) {
+  const snapshot = invoice.cashbackSnapshot;
+  if (!snapshot || !Number.isFinite(Number(snapshot.balance))) return null;
+  const value = new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency: snapshot.currency || "NGN",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(snapshot.balance));
+  return <View wrap={false} style={{ marginTop: 14, paddingVertical: 11, paddingHorizontal: 13, borderLeftWidth: 3, borderLeftColor: colors.accent, backgroundColor: colors.secondary, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+    <View style={{ flex: 1 }}>
+      <Text style={{ color: colors.primary, fontSize: 7, fontWeight: 700, letterSpacing: 0.8 }}>YOUR CASHBACK BALANCE</Text>
+      <Text style={{ color: colors.text, fontSize: 7, marginTop: 4 }}>Available with {invoice.senderSnapshot?.name || "this business"}. This reward balance is separate from the invoice total.</Text>
+      {snapshot.asOf ? <Text style={{ color: "#68736E", fontSize: 6, marginTop: 3 }}>Balance as of {new Date(snapshot.asOf).toLocaleDateString("en-GB")}</Text> : null}
+    </View>
+    <Text style={{ color: colors.primary, fontSize: 12, fontWeight: 700 }}>{value}</Text>
+  </View>;
+}
+
 function LayoutHeader({ invoice, layout, colors }: { invoice: PdfInvoice; layout: string; colors: ColorSet }) {
   const railLayouts = ["quiet-space", "offset-modern", "studio-grid", "advisory"];
   const centeredLayouts = ["atelier", "maison", "contact-sheet"];
@@ -186,6 +205,7 @@ function InvoiceDocumentContent({ invoice }: { invoice: PdfInvoice }) {
       {layout === "advisory" && <Rule color={colors.accent} width={2} />}
       <ItemTable invoice={invoice} colors={colors} layout={layout} />
       <Totals invoice={invoice} colors={colors} layout={layout} />
+      <CashbackBalance invoice={invoice} colors={colors} />
       <PaymentBox invoice={invoice} colors={colors} />
       {invoice.notes ? <View style={{ marginTop: 14 }}><Text style={{ color: colors.primary, fontWeight: 700, fontSize: 7.5, marginBottom: 4 }}>NOTES</Text><Text style={{ fontSize: 7.5, color: colors.text, lineHeight: 1.4 }}>{invoice.notes}</Text></View> : null}
       {invoice.terms ? <View style={{ marginTop: 9 }}><Text style={{ color: colors.primary, fontWeight: 700, fontSize: 7.5, marginBottom: 4 }}>TERMS & CONDITIONS</Text><Text style={{ fontSize: 7, color: "#68736E", lineHeight: 1.35 }}>{invoice.terms}</Text></View> : null}
