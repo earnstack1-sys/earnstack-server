@@ -3,10 +3,13 @@ import { Business } from "../models/Business.js";
 import { getDashboardActiveModules } from "../config/business-module-registry.js";
 import { ApiError } from "../utils/ApiError.js";
 import { getBusinessEntitlements } from "../services/subscription.service.js";
+import { findBusinessModule } from "../config/business-module-registry.js";
 
 export function requireBusinessModule(moduleId: string): RequestHandler {
   return async (req, _res, next) => {
     try {
+      const module = findBusinessModule(moduleId);
+      if (!module?.available && !module?.systemManaged) throw new ApiError(404, "Not found", "NOT_FOUND");
       if (!req.auth?.businessId) throw new ApiError(403, "A business account is required");
       const [business, entitlements] = await Promise.all([
         Business.findOne().where("_id").equals(req.auth.businessId).select("activeModules"),

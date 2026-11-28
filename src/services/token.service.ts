@@ -102,6 +102,7 @@ export interface PublicUser {
   platformBlocked?: boolean;
   isActive?: boolean;
   status?: string;
+  googleLinked: boolean;
 }
 
 export function toPublicUser(user: InstanceType<typeof User>): PublicUser {
@@ -117,6 +118,7 @@ export function toPublicUser(user: InstanceType<typeof User>): PublicUser {
     platformBlocked: accountFlags.platformBlocked,
     isActive: accountFlags.isActive,
     status: user.status,
+    googleLinked: Boolean(user.googleSubject),
   };
 }
 

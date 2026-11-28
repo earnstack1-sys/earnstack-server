@@ -1,37 +1,19 @@
 import { Campaign } from "../models/Campaign.js";
 import { CampaignRecipient } from "../models/CampaignRecipient.js";
 import { CampaignLog } from "../models/CampaignLog.js";
-import { Business } from "../models/Business.js";
 import { BusinessMarketingIntegration } from "../models/BusinessMarketingIntegration.js";
+import { Business } from "../models/Business.js";
 import { User, UserRole } from "../models/User.js";
-import { decryptProviderCredential } from "./marketing-integration.service.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
+import { sendEmail } from "./email.service.js";
+import { sendEarnStackCampaignWhatsApp, sendEarnStackSms } from "./customer-messaging.service.js";
 
 export async function ensureCampaignIndexes(): Promise<void> {
   await Promise.all([Campaign.createIndexes(), CampaignRecipient.createIndexes(), CampaignLog.createIndexes(), BusinessMarketingIntegration.createIndexes()]);
 }
 
 const activeCampaigns = new Set<string>();
-
-async function sendCampaignEmail(input: {
-  apiKey: string;
-  from: string;
-  replyTo?: string;
-  to: string;
-  subject: string;
-  html: string;
-}): Promise<string | undefined> {
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${input.apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: input.from, ...(input.replyTo ? { reply_to: input.replyTo } : {}), to: [input.to], subject: input.subject, html: input.html }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) throw new Error(`Campaign email provider rejected the message (HTTP ${response.status})`);
-  const result = await response.json() as { id?: unknown };
-  return typeof result.id === "string" ? result.id : undefined;
-}
 
 export async function processCampaign(campaignId: string): Promise<void> {
   if (activeCampaigns.has(campaignId)) return;
@@ -41,18 +23,11 @@ export async function processCampaign(campaignId: string): Promise<void> {
     if (!campaign) return;
     const business = await Business.findOne().where("_id").equals(campaign.businessId);
     if (!business) { await Campaign.updateOne({ _id: campaign._id }, { $set: { status: "failed" } }); return; }
-    const integration = await BusinessMarketingIntegration.findOne({ businessId: campaign.businessId }).select("+emailApiKeyEncrypted");
-    if (!integration?.emailApiKeyEncrypted || !integration.emailSenderAddress) {
-      await CampaignRecipient.updateMany({ campaignId: campaign._id, businessId: campaign.businessId, status: "pending" }, { $set: { status: "failed", errorCode: "EMAIL_INTEGRATION_INCOMPLETE" } });
-      await Campaign.updateOne({ _id: campaign._id }, { $set: { status: "failed" } });
-      return;
-    }
-    const providerApiKey = decryptProviderCredential(integration.emailApiKeyEncrypted);
+    const channel = campaign.channel ?? "email";
     const today = new Date();
-    if (today.toDateString() !== business.emailUsageResetDate.toDateString()) {
+    if (channel === "email" && today.toDateString() !== business.emailUsageResetDate.toDateString()) {
       await Business.updateOne({ _id: business._id }, { $set: { emailsSentToday: 0, emailUsageResetDate: today } });
-      business.emailsSentToday = 0;
-      business.emailUsageResetDate = today;
+      business.emailsSentToday = 0; business.emailUsageResetDate = today;
     }
     const cursor = CampaignRecipient.find({ campaignId: campaign._id, businessId: campaign.businessId, status: "pending" }).cursor({ batchSize: 50 });
     for await (const recipient of cursor) {
@@ -61,25 +36,35 @@ export async function processCampaign(campaignId: string): Promise<void> {
       const claim = await CampaignRecipient.updateOne({ _id: recipient._id, status: "pending" }, { $set: { status: "sending" } });
       if (!claim.modifiedCount) continue;
       try {
-        const customer = await User.findOne().where("_id").equals(recipient.customerId).where("businessId").equals(campaign.businessId).where("role").equals(UserRole.CUSTOMER).where("status").equals("active").where("emailStatus").equals("valid").select("email");
-        if (!customer?.email || customer.email.toLowerCase() !== recipient.emailSnapshot.toLowerCase()) {
+        const customer = await User.findOne().where("_id").equals(recipient.customerId).where("businessId").equals(campaign.businessId).where("role").equals(UserRole.CUSTOMER).where("status").nin(["blocked", "inactive"]).where("archivedAt").exists(false).select("name email phone emailStatus whatsappOptIn smsOptIn communicationPreferences");
+        const contactStillEligible = channel === "email"
+          ? customer?.email && customer.emailStatus === "valid" && customer.communicationPreferences?.marketing.email === true && customer.email.toLowerCase() === recipient.emailSnapshot?.toLowerCase()
+          : Boolean(customer?.phone && customer.phone === recipient.phoneSnapshot && (channel === "sms" ? customer.communicationPreferences ? customer.communicationPreferences.marketing.sms === true : customer.smsOptIn === true : customer.communicationPreferences?.marketing.whatsapp === true));
+        if (!contactStillEligible || !customer) {
           await CampaignRecipient.updateOne({ _id: recipient._id }, { $set: { status: "skipped", errorCode: "CUSTOMER_NOT_MARKETABLE" } });
           continue;
         }
-        const reservation = await Business.updateOne({ _id: business._id, emailsSentToday: { $lt: business.dailyEmailLimit } }, { $inc: { emailsSentToday: 1 } });
+        const reservation = channel === "email" ? await Business.updateOne({ _id: business._id, emailsSentToday: { $lt: business.dailyEmailLimit } }, { $inc: { emailsSentToday: 1 } }) : { modifiedCount: 1 };
         if (!reservation.modifiedCount) {
           const tomorrow = new Date(); tomorrow.setHours(24, 0, 0, 0);
           await Campaign.updateOne({ _id: campaign._id }, { $set: { status: "pending", scheduledFor: tomorrow } });
           return;
         }
-        const fromName = (integration.emailSenderName || business.name).replace(/[\r\n<>]/g, " ").trim() || "Business";
         let messageId: string | undefined;
-        const unsubscribeUrl = new URL("/api/business/campaigns/unsubscribe", env.CLIENT_APP_URL); unsubscribeUrl.searchParams.set("email", recipient.emailSnapshot);
-        const emailHtml = `${campaign.html}<div style="margin:24px auto 0;max-width:600px;text-align:center;color:#64748b;font:12px Arial,sans-serif">You received this message because you are a customer of ${business.name.replace(/[&<>"']/g, " ")}. <a href="${unsubscribeUrl.toString()}" style="color:#475569">Unsubscribe</a></div>`;
-        try { messageId = await sendCampaignEmail({ apiKey: providerApiKey, from: `${fromName} <${integration.emailSenderAddress}>`, replyTo: integration.emailReplyTo, to: recipient.emailSnapshot, subject: campaign.subject, html: emailHtml }); }
-        catch (error) { await Business.updateOne({ _id: business._id }, { $inc: { emailsSentToday: -1 } }); throw error; }
+        const plainMessage = campaign.html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+        try {
+          if (channel === "email" && customer.email) {
+            const unsubscribeUrl = new URL("/api/business/campaigns/unsubscribe", env.CLIENT_APP_URL); unsubscribeUrl.searchParams.set("email", recipient.emailSnapshot!);
+            const emailHtml = `${campaign.html}<div style="margin:24px auto 0;max-width:600px;text-align:center;color:#64748b;font:12px Arial,sans-serif">You received this message as a customer of EarnStack. <a href="${unsubscribeUrl.toString()}" style="color:#475569">Unsubscribe</a></div>`;
+            messageId = await sendEmail({ to: recipient.emailSnapshot!, from: env.SENDBYTE_FROM, subject: campaign.subject, html: emailHtml });
+          } else if (channel === "sms" && customer.phone) {
+            messageId = await sendEarnStackSms({ to: recipient.phoneSnapshot!, message: `${campaign.subject}\n${plainMessage}` });
+          } else if (channel === "whatsapp" && customer.phone) {
+            messageId = await sendEarnStackCampaignWhatsApp({ to: recipient.phoneSnapshot!, subject: campaign.subject, message: plainMessage });
+          } else throw new Error("Campaign channel is unavailable");
+        } catch (error) { if (channel === "email") await Business.updateOne({ _id: business._id }, { $inc: { emailsSentToday: -1 } }); throw error; }
         await CampaignRecipient.updateOne({ _id: recipient._id }, { $set: { status: "sent", sentAt: new Date(), ...(messageId ? { providerMessageId: messageId } : {}) } });
-        if (messageId) await CampaignLog.create({ campaignId: campaign._id, email: recipient.emailSnapshot.toLowerCase(), messageId, status: "sent" });
+        if (messageId && recipient.emailSnapshot) await CampaignLog.create({ campaignId: campaign._id, email: recipient.emailSnapshot.toLowerCase(), messageId, status: "sent" });
         await Campaign.updateOne({ _id: campaign._id }, { $inc: { sentCount: 1 } });
       } catch (error) {
         const code = error instanceof Error ? error.name.slice(0, 80) : "DELIVERY_FAILED";

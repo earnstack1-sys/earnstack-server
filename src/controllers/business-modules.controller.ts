@@ -35,17 +35,19 @@ export const listBusinessModules: RequestHandler = async (req, res) => {
       ? business.recommendedModules
       : recommendedBusinessModules(business.businessCategory),
   );
+  const visibleModules = BUSINESS_MODULES.filter((module) => module.available || module.systemManaged);
+  const visibleIds = new Set<string>(visibleModules.map((module) => module.id));
   res.json({
-    modules: BUSINESS_MODULES.map((module) => ({
+    modules: visibleModules.map((module) => ({
       ...module,
       active: active.has(module.id),
       entitled: entitlements.isFreeTrial || entitlements.entitledModules.includes(module.id),
       recommended: recommended.has(module.id),
       systemManaged: Boolean(module.systemManaged),
     })),
-    activeModules: [...active],
-    dashboardModules: entitlements.isAccessActive ? getDashboardActiveModules([...active], entitlements.maxActiveOptionalModules, entitlements.isFreeTrial ? BUSINESS_MODULES.filter((module) => module.available && !module.systemManaged).map((module) => module.id) : entitlements.entitledModules) : [],
-    entitledModules: entitlements.isFreeTrial ? BUSINESS_MODULES.filter((module) => module.available && !module.systemManaged).map((module) => module.id) : entitlements.entitledModules,
+    activeModules: [...active].filter((id) => visibleIds.has(id)),
+    dashboardModules: entitlements.isAccessActive ? getDashboardActiveModules([...active], entitlements.maxActiveOptionalModules, entitlements.isFreeTrial ? visibleModules.filter((module) => module.available && !module.systemManaged).map((module) => module.id) : entitlements.entitledModules).filter((id) => visibleIds.has(id)) : [],
+    entitledModules: (entitlements.isFreeTrial ? visibleModules.filter((module) => module.available && !module.systemManaged).map((module) => module.id) : entitlements.entitledModules).filter((id) => visibleIds.has(id)),
     subscriptionStatus: entitlements.status,
     subscriptionPlan: entitlements.subscription.plan,
     selectedModules: entitlements.selectedModules,
@@ -62,7 +64,7 @@ export const listAvailableBusinessModules: RequestHandler = async (
   const category = String(req.query.category ?? "");
   const recommended = new Set(recommendedBusinessModules(category));
   res.json({
-    modules: BUSINESS_MODULES.map((module) => ({
+    modules: BUSINESS_MODULES.filter((module) => module.available || module.systemManaged).map((module) => ({
       ...module,
       active: module.defaultEnabled || Boolean(module.systemManaged),
       recommended: recommended.has(module.id),
@@ -75,7 +77,7 @@ export const activateBusinessModule: RequestHandler = async (req, res) => {
   const business = await currentBusiness(req);
   const module = findBusinessModule(String(req.params.moduleId));
   if (!module || !module.available)
-    throw new ApiError(404, "This feature is not available yet");
+    throw new ApiError(404, "Not found", "NOT_FOUND");
   if (module.systemManaged)
     throw new ApiError(400, `${module.name} is included automatically for every business`);
   const entitlements = await getBusinessEntitlements(business._id);
@@ -147,7 +149,7 @@ export const activateBusinessModule: RequestHandler = async (req, res) => {
 export const deactivateBusinessModule: RequestHandler = async (req, res) => {
   const business = await currentBusiness(req);
   const module = findBusinessModule(String(req.params.moduleId));
-  if (!module) throw new ApiError(404, "Feature not found");
+  if (!module || !module.available) throw new ApiError(404, "Not found", "NOT_FOUND");
   if (module.systemManaged)
     throw new ApiError(400, "Customer Management is included automatically for every business");
   if (module.defaultEnabled)

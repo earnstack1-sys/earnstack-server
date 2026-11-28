@@ -23,7 +23,7 @@ import { activateBusinessModule, deactivateBusinessModule, listAvailableBusiness
 import { UserRole } from "../models/User.js";
 import { ApiError } from "../utils/ApiError.js";
 import { requireBusinessModule } from "../middleware/require-business-module.js";
-import { getMarketingIntegrations, getWhatsAppTemplates, saveMarketingIntegrations, testResendIntegration, testWhatsAppIntegration } from "../controllers/marketing-integration.controller.js";
+import { getMarketingIntegrations } from "../controllers/marketing-integration.controller.js";
 
 export const businessReadRouter = Router();
 businessReadRouter.use(authenticate);
@@ -62,10 +62,6 @@ businessReadRouter.post("/staff/leaves", createLeaveRequest);
 businessReadRouter.patch("/staff/leaves/:id/decision", decideLeaveRequest);
 businessReadRouter.use("/campaigns", requireBusinessModule("marketing"));
 businessReadRouter.get("/campaigns/integrations", getMarketingIntegrations);
-businessReadRouter.put("/campaigns/integrations", saveMarketingIntegrations);
-businessReadRouter.post("/campaigns/integrations/email/test", testResendIntegration);
-businessReadRouter.post("/campaigns/integrations/whatsapp/test", testWhatsAppIntegration);
-businessReadRouter.get("/campaigns/integrations/whatsapp/templates", getWhatsAppTemplates);
 businessReadRouter.get("/campaigns", listCampaigns);
 businessReadRouter.post("/campaigns", queueCampaign);
 businessReadRouter.get("/campaigns/segments", getMarketingSegments);

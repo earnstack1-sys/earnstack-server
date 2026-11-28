@@ -6,20 +6,28 @@ export async function sendEmail(input: {
   replyTo?: string;
   subject: string;
   html: string;
+  text?: string;
+  attachments?: Array<{
+    filename: string;
+    content: string;
+    content_type: string;
+  }>;
 }): Promise<string | undefined> {
-  if (!env.RESEND_API_KEY) throw new Error("Email service is not configured");
-  const response = await fetch("https://api.resend.com/emails", {
+  if (!env.SENDBYTE_API_KEY) throw new Error("Email service is not configured");
+  const response = await fetch("https://api.sendbyte.africa/v1/emails", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      Authorization: `Bearer ${env.SENDBYTE_API_KEY}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: input.from ?? env.EMAIL_FROM,
+      from: input.from ?? env.SENDBYTE_FROM,
       ...(input.replyTo ? { reply_to: input.replyTo } : {}),
-      to: [input.to],
+      to: input.to,
       subject: input.subject,
       html: input.html,
+      ...(input.text ? { text: input.text } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     }),
   });
   if (!response.ok) throw new Error("Email could not be delivered");
@@ -48,7 +56,7 @@ export function renderEmail(input: {
 }
 
 export function businessEmailFrom(businessName: string): string {
-  const address = env.EMAIL_FROM.match(/<([^<>]+)>/)?.[1] ?? env.EMAIL_FROM;
+  const address = env.SENDBYTE_FROM.match(/<([^<>]+)>/)?.[1] ?? env.SENDBYTE_FROM;
   const displayName = `${businessName.replace(/[\r\n"<>]/g, "").trim() || "Your business"} via EarnStack`;
   return `"${displayName}" <${address}>`;
 }

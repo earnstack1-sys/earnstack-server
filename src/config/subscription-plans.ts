@@ -7,7 +7,7 @@ import {
 
 export type PaidPlan = "basic" | "business";
 export type SubscriptionPlanKey = "free" | PaidPlan;
-export type BillingPeriod = "monthly" | "quarterly" | "yearly";
+export type BillingPeriod = "monthly" | "quarterly" | "semiannual" | "yearly";
 export const FREE_TRIAL_DAYS = 30;
 
 export function getFreeTrialEndDate(startedAt: Date): Date {
@@ -33,19 +33,20 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanKey, {
 }> = {
   free: {
     name: "Free trial",
-    description: "Explore EarnStack with your core tools and three modules of your choice.",
+    description: "Try Cashback, Invoicing, and Marketing free for 30 days, with customer and team management included.",
     prices: {},
-    optionalModuleLimit: 3,
+    optionalModuleLimit: "all",
   },
   basic: {
-    name: "Basic",
-    description: "The essential operations for running your business.",
-    prices: { monthly: 3_000, quarterly: 8_000, yearly: 30_000 },
-    optionalModuleLimit: 3,
+    name: "EarnStack",
+    description: "Cashback, invoicing and marketing, with customer and team management included.",
+    prices: { monthly: 3_000, quarterly: 8_000, semiannual: 13_000, yearly: 30_000 },
+    optionalModuleLimit: "all",
   },
   business: {
-    name: "Business",
-    description: "The complete EarnStack business management experience.",
+    // Retained for existing subscription records and payment verification.
+    name: "EarnStack",
+    description: "Legacy subscription record.",
     prices: { monthly: 5_000, quarterly: 12_000, yearly: 50_000 },
     optionalModuleLimit: "all",
   },
@@ -75,30 +76,15 @@ function validateModuleDependencies(selected: readonly string[]): void {
 
 export function validatePlanModules(plan: SubscriptionPlanKey, modules: readonly string[]): string[] {
   const selected = normalizeSelectedModules(modules);
-  if (selected.length !== modules.length) throw new Error("One or more selected modules are unavailable");
-  if (plan !== "business" && selected.length !== 3) throw new Error(`${SUBSCRIPTION_PLANS[plan].name} requires exactly three optional modules`);
+  if (selected.length !== modules.length || modules.length > 0) throw new Error("Feature selection is not required for the EarnStack subscription");
   validateModuleDependencies(selected);
   return selected;
 }
 
 export function getPlanEntitledModules(plan: SubscriptionPlanKey, selectedModules: readonly string[]): string[] {
-  const systemModules = [...SYSTEM_MANAGED_BUSINESS_MODULES];
-  if (plan === "business") return [...CORE_SUBSCRIPTION_MODULES, ...systemModules, ...OPTIONAL_SUBSCRIPTION_MODULES];
-  const legacySystemSelection = selectedModules.some((module) =>
-    (SYSTEM_MANAGED_BUSINESS_MODULES as readonly string[]).includes(module),
-  );
-  let selected: string[];
-  if (legacySystemSelection) {
-    selected = normalizeSelectedModules(selectedModules);
-    const legacySystemCount = selectedModules.length - selected.length;
-    if (legacySystemCount !== 1 || selectedModules.length !== 3 || selected.length !== 2) {
-      throw new Error("Stored module selection is invalid");
-    }
-    validateModuleDependencies(selected);
-  } else {
-    selected = validatePlanModules(plan, selectedModules);
-  }
-  return [...CORE_SUBSCRIPTION_MODULES, ...systemModules, ...selected];
+  void plan;
+  void selectedModules;
+  return [...CORE_SUBSCRIPTION_MODULES, ...SYSTEM_MANAGED_BUSINESS_MODULES];
 }
 
 export function getPrice(plan: PaidPlan, billingPeriod: BillingPeriod): number {
@@ -108,7 +94,7 @@ export function getPrice(plan: PaidPlan, billingPeriod: BillingPeriod): number {
 }
 
 export function addCalendarPeriod(start: Date, period: BillingPeriod): Date {
-  const months = period === "monthly" ? 1 : period === "quarterly" ? 3 : 12;
+  const months = period === "monthly" ? 1 : period === "quarterly" ? 3 : period === "semiannual" ? 6 : 12;
   const targetMonth = start.getUTCMonth() + months;
   const end = new Date(Date.UTC(start.getUTCFullYear(), targetMonth, 1, start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds(), start.getUTCMilliseconds()));
   const lastDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
@@ -117,19 +103,6 @@ export function addCalendarPeriod(start: Date, period: BillingPeriod): Date {
 }
 
 export function selectInitialTrialModules(activeModules: readonly string[]): string[] {
-  const available = new Set(normalizeSelectedModules(activeModules));
-  const selected = new Set<string>();
-  const moduleMap = new Map<string, BusinessModuleDefinition>(BUSINESS_MODULES.map((module) => [module.id, module]));
-  for (const id of [...available].sort()) {
-    const optionalModules = new Set<string>(OPTIONAL_SUBSCRIPTION_MODULES);
-    const required = new Set([id, ...(moduleMap.get(id)?.dependencies ?? [])].filter((dependency) => optionalModules.has(dependency)));
-    if (selected.size + [...required].filter((dependency) => !selected.has(dependency)).length <= 3) {
-      for (const dependency of required) selected.add(dependency);
-    }
-  }
-  for (const id of [...OPTIONAL_SUBSCRIPTION_MODULES].sort()) {
-    if (selected.size >= 3) break;
-    selected.add(id);
-  }
-  return [...selected].slice(0, 3);
+  void activeModules;
+  return [];
 }

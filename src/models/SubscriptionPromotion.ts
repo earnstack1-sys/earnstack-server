@@ -41,11 +41,11 @@ const SubscriptionPromotionSchema = new Schema<SubscriptionPromotionRecord>({
   description: { type: String, required: true },
   status: { type: String, enum: ["draft", "active", "paused", "inactive"], required: true, default: "draft" },
   eligiblePlans: [{ type: String, enum: ["basic", "business"] }],
-  eligibleBillingPeriods: [{ type: String, enum: ["monthly", "quarterly", "yearly"] }],
+  eligibleBillingPeriods: [{ type: String, enum: ["monthly", "quarterly", "semiannual", "yearly"] }],
   fixedPrices: { basic: Number, business: Number },
   discountRules: [{
     plan: { type: String, enum: ["basic", "business"], required: true },
-    billingPeriod: { type: String, enum: ["monthly", "quarterly", "yearly"], required: true },
+    billingPeriod: { type: String, enum: ["monthly", "quarterly", "semiannual", "yearly"], required: true },
     type: { type: String, enum: ["fixed_price", "percentage", "fixed_amount"], required: true },
     value: { type: Number, required: true, min: 0 },
   }],

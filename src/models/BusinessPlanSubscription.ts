@@ -30,7 +30,7 @@ const BusinessPlanSubscriptionSchema = new Schema<BusinessPlanSubscriptionRecord
   businessId: { type: Schema.Types.ObjectId, ref: "Business", required: true, unique: true },
   plan: { type: String, enum: ["free", "basic", "business"], required: true },
   status: { type: String, enum: ["trialing", "active", "past_due", "pending_payment", "expired", "cancelled", "suspended"], required: true },
-  billingPeriod: { type: String, enum: ["monthly", "quarterly", "yearly"] },
+  billingPeriod: { type: String, enum: ["monthly", "quarterly", "semiannual", "yearly"] },
   trialStartedAt: Date,
   trialEndsAt: Date,
   currentPeriodStartedAt: Date,

@@ -5,10 +5,8 @@ import {
   OPTIONAL_SUBSCRIPTION_MODULES,
   getPlanEntitledModules,
   normalizeSelectedModules,
-  selectInitialTrialModules,
-  validatePlanModules,
 } from "../config/subscription-plans.js";
-import { BUSINESS_MODULES, MAX_ACTIVE_OPTIONAL_MODULES } from "../config/business-module-registry.js";
+import { MAX_ACTIVE_OPTIONAL_MODULES } from "../config/business-module-registry.js";
 import { Business } from "../models/Business.js";
 import { BusinessPlanSubscription, type BusinessPlanSubscriptionStatus } from "../models/BusinessPlanSubscription.js";
 import { SubscriptionAuditLog } from "../models/SubscriptionAuditLog.js";
@@ -23,12 +21,8 @@ export async function startBusinessTrial(
   activeModules: readonly string[],
   startedAt = new Date(),
 ) {
-  let selectedModules: string[];
-  try {
-    selectedModules = validatePlanModules("free", selectInitialTrialModules(activeModules));
-  } catch (error) {
-    throw new ApiError(400, error instanceof Error ? error.message : "Choose exactly three optional modules to start your 30-day trial", "TRIAL_MODULE_SELECTION_REQUIRED");
-  }
+  void activeModules;
+  const selectedModules: string[] = [];
   const trialEndsAt = getFreeTrialEndDate(startedAt);
   return BusinessPlanSubscription.findOneAndUpdate(
     { businessId },
@@ -89,7 +83,7 @@ export async function getBusinessEntitlements(businessId: string | Types.ObjectI
       ? getPlanEntitledModules("business", [])
       : getPlanEntitledModules(subscription.plan, subscription.selectedModules)
     : [];
-  const maxActiveOptionalModules = isFreeTrial || subscription.plan === "business"
+  const maxActiveOptionalModules = isFreeTrial || subscription.plan === "business" || subscription.plan === "basic"
     ? "all" as const
     : MAX_ACTIVE_OPTIONAL_MODULES;
   const endDate = subscription.plan === "free" ? subscription.trialEndsAt : subscription.currentPeriodEndsAt;
@@ -124,53 +118,8 @@ export function getStaffLimit(plan: keyof typeof STAFF_LIMITS): number | null {
 }
 
 export async function chooseBusinessModules(businessId: string | Types.ObjectId, modules: readonly string[], actorId: string | Types.ObjectId) {
-  let subscription = await BusinessPlanSubscription.findOne({ businessId });
-  if (!subscription) {
-    await getBusinessEntitlements(businessId);
-    subscription = await BusinessPlanSubscription.findOne({ businessId });
-  }
-  if (!subscription) throw new ApiError(500, "Business subscription could not be initialized", "SUBSCRIPTION_INITIALIZATION_FAILED");
-  const effectiveStatus = effectiveSubscriptionStatus(subscription);
-  if (effectiveStatus !== "trialing" && effectiveStatus !== "active" && effectiveStatus !== "cancelled") {
-    throw new ApiError(402, "Your subscription is not active. Choose a plan to manage module access.", "SUBSCRIPTION_INACTIVE");
-  }
-  if (subscription.plan === "free") {
-    throw new ApiError(400, "Your free trial includes every available feature. Turn features on or off in the Features page.", "TRIAL_FEATURES_ARE_SWITCHED_DIRECTLY");
-  }
-  let selected: string[];
-  try {
-    selected = validatePlanModules(subscription.plan, modules);
-  } catch (error) {
-    throw new ApiError(400, error instanceof Error ? error.message : "Invalid module selection", "INVALID_MODULE_SELECTION");
-  }
-  if (subscription.plan === "business") {
-    throw new ApiError(400, "Business plan includes every optional module; use the Features page to choose which ones are active.", "MODULE_SELECTION_NOT_REQUIRED");
-  }
-  const business = await Business.findOne().where("_id").equals(businessId).select("activeModules");
-  if (!business) throw new ApiError(404, "Business not found");
-  const activeModules = new Set([...(business.activeModules ?? []), ...CORE_SUBSCRIPTION_MODULES]);
-  const removed = subscription.selectedModules.filter((module) =>
-    OPTIONAL_SUBSCRIPTION_MODULES.includes(module)
-    && !selected.includes(module)
-    && activeModules.has(module),
-  );
-  if (removed.length) {
-    const dependents = BUSINESS_MODULES.filter((module) => activeModules.has(module.id) && module.dependencies.some((dependency) => removed.includes(dependency)));
-    if (dependents.length) throw new ApiError(409, `Turn off dependent features before changing this selection: ${dependents.map((module) => module.name).join(", ")}`, "MODULE_DEPENDENCY_ACTIVE");
-    for (const module of removed) activeModules.delete(module);
-  }
-  for (const module of selected) activeModules.add(module);
-  business.activeModules = [...activeModules];
-  await business.save();
-  subscription.selectedModules = selected;
-  await subscription.save();
-  await SubscriptionAuditLog.create({
-    businessId,
-    userId: actorId,
-    eventType: "modules_selected",
-    metadata: { selectedModules: selected },
-  });
-  return { selectedModules: selected, activeModules: [...activeModules] };
+  void businessId; void modules; void actorId;
+  throw new ApiError(400, "Feature selection is not required for the EarnStack subscription", "MODULE_SELECTION_NOT_REQUIRED");
 }
 
 export async function ensureSubscriptionIndexes(): Promise<void> {

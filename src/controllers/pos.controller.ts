@@ -55,7 +55,7 @@ export const voidPOSSale: RequestHandler = async (req, res) => {
 
 export const createPOSSale: RequestHandler = async (req, res) => {
   const { businessId, cashierId } = scope(req);
-  const parsed = z.object({ customerId: z.string().regex(/^[a-f\d]{24}$/i).optional(), items: z.array(z.object({ productId: z.string().regex(/^[a-f\d]{24}$/i), quantity: z.number().finite().positive().max(100000), discount: z.number().finite().min(0).max(1000000).default(0) })).min(1).max(200), discount: z.number().finite().min(0).max(1000000).default(0), amountPaid: z.number().finite().min(0).max(1000000000), paymentMethod: z.enum(["cash", "bank_transfer", "card", "pos_terminal", "ussd", "mobile_money", "other"]), paymentReference: z.string().trim().max(120).optional() }).safeParse(req.body);
+  const parsed = z.object({ customerId: z.string().regex(/^[a-f\d]{24}$/i).optional(), items: z.array(z.object({ productId: z.string().regex(/^[a-f\d]{24}$/i), variantId: z.string().regex(/^[a-f\d]{24}$/i).optional(), quantity: z.number().finite().positive().max(100000), discount: z.number().finite().min(0).max(1000000).default(0) })).min(1).max(200), discount: z.number().finite().min(0).max(1000000).default(0), amountPaid: z.number().finite().min(0).max(1000000000), paymentMethod: z.enum(["cash", "bank_transfer", "card", "pos_terminal", "ussd", "mobile_money", "other"]), paymentReference: z.string().trim().max(120).optional() }).safeParse(req.body);
   if (!parsed.success) throw new ApiError(400, parsed.error.issues[0]?.message ?? "Check sale details", "INVALID_POS_SALE");
   const idempotencyKey = req.header("Idempotency-Key")?.trim();
   if (!idempotencyKey || idempotencyKey.length < 8 || idempotencyKey.length > 200) throw new ApiError(400, "A valid Idempotency-Key is required", "IDEMPOTENCY_KEY_REQUIRED");
@@ -65,11 +65,18 @@ export const createPOSSale: RequestHandler = async (req, res) => {
   if (products.length !== productIds.length) throw new ApiError(400, "A selected product is unavailable", "POS_PRODUCT_UNAVAILABLE");
   let subtotal = 0; let lineDiscount = 0; let tax = 0;
   const items = parsed.data.items.map((line) => {
-    const product = products.find((p) => String(p._id) === line.productId)!; const base = Math.round(product.sellingPrice * line.quantity * 100) / 100;
-    if (line.discount > base) throw new ApiError(400, `Discount exceeds the price of ${product.name}`, "INVALID_POS_DISCOUNT");
+    const product = products.find((p) => String(p._id) === line.productId)!;
+    const variant = line.variantId ? product.variants.find((item) => String(item._id) === line.variantId && item.status === "active") : undefined;
+    if (line.variantId && !variant) throw new ApiError(400, `The selected variant for ${product.name} is unavailable`, "POS_VARIANT_UNAVAILABLE");
+    if (!line.variantId && product.variants.some((item) => item.status === "active")) throw new ApiError(400, `Select a sellable variant for ${product.name}`, "POS_VARIANT_REQUIRED");
+    const unitPrice = variant?.sellingPrice ?? product.sellingPrice;
+    const sku = variant?.sku ?? product.sku;
+    const displayName = variant ? `${product.name} · ${variant.name}` : product.name;
+    const base = Math.round(unitPrice * line.quantity * 100) / 100;
+    if (line.discount > base) throw new ApiError(400, `Discount exceeds the price of ${displayName}`, "INVALID_POS_DISCOUNT");
     const taxable = base - line.discount; const itemTax = Math.round(taxable * product.taxRate) / 100;
     subtotal += base; lineDiscount += line.discount; tax += itemTax;
-    return { productId: product._id, name: product.name, sku: product.sku, quantity: line.quantity, unitPrice: product.sellingPrice, taxRate: product.taxRate, discount: line.discount, lineTotal: Math.round((taxable + itemTax) * 100) / 100 };
+    return { productId: product._id, ...(variant ? { variantId: variant._id, variantName: variant.name } : {}), name: displayName, sku, quantity: line.quantity, unitPrice, taxRate: product.taxRate, discount: line.discount, lineTotal: Math.round((taxable + itemTax) * 100) / 100 };
   });
   if (parsed.data.discount > subtotal - lineDiscount) throw new ApiError(400, "Sale discount exceeds the remaining subtotal", "INVALID_POS_DISCOUNT");
   const total = Math.max(0, Math.round((subtotal - lineDiscount - parsed.data.discount + tax) * 100) / 100);

@@ -125,6 +125,19 @@ export const getStore: RequestHandler = async (req, res) => {
   });
 };
 
+export const initializeStore: RequestHandler = async (req, res) => {
+  if (!req.auth?.businessId || req.auth.role !== UserRole.BUSINESS_ADMIN)
+    throw new ApiError(403, "Business administrator access is required", "BUSINESS_ADMIN_REQUIRED");
+  const business = await Business.findOne().where("_id").equals(req.auth.businessId);
+  if (!business) throw new ApiError(404, "Business not found", "BUSINESS_NOT_FOUND");
+  const { store } = await ensureStoreForBusiness(business);
+  res.status(200).json({
+    store,
+    urls: storeUrls(store.slug),
+    businessName: business.name,
+  });
+};
+
 const storeSettingsSchema = z.object({
   displayName: z.string().trim().min(1).max(160).optional(),
   description: z.string().trim().max(2000).optional(),

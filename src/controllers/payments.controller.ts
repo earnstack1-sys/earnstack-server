@@ -33,7 +33,10 @@ export const getPaymentOverview: RequestHandler = async (req, res) => {
 export const createManualPayment: RequestHandler = async (req, res) => {
   const { businessId, actorId, isAdmin } = context(req);
   const parsed = z.object({ amount: z.number().finite().positive().max(1_000_000_000), currency: z.string().regex(/^[A-Za-z]{3}$/).transform(v=>v.toUpperCase()), method: z.enum(["bank_transfer","cash","card","mobile_money","pos_terminal","other"]), sourceType: z.string().trim().min(2).max(40).default("direct"), sourceId: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(), customerId: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(), note: z.string().trim().max(500).optional(), received: z.boolean().default(false) }).safeParse(req.body);
-  if (!parsed.success) throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid manual payment", "INVALID_PAYMENT");
+  if (!parsed.success) {
+    const errors = Object.fromEntries(parsed.error.issues.map((issue) => [issue.path.map(String).join(".") || "payment", issue.path[0] === "amount" ? "The payment amount must be greater than zero and within the supported limit." : issue.path[0] === "method" ? "Choose a valid payment method." : issue.message]));
+    throw new ApiError(400, "Please correct the payment details.", "INVALID_PAYMENT_AMOUNT", { errors });
+  }
   if (parsed.data.received && !isAdmin) throw new ApiError(403, "Only an administrator can confirm a manual payment", "PAYMENT_ADMIN_REQUIRED");
   const key = req.header("Idempotency-Key")?.trim(); if (!key || key.length < 8 || key.length > 200) throw new ApiError(400, "A valid Idempotency-Key header is required", "IDEMPOTENCY_KEY_REQUIRED");
   const idempotencyHash = hash(businessId,key); const requestHash = createHash("sha256").update(JSON.stringify(parsed.data)).digest("hex"); const existing = await PaymentTransaction.findOne({ idempotencyHash }).select("+idempotencyHash +requestHash"); if (existing) { if (existing.requestHash && existing.requestHash !== requestHash) throw new ApiError(409, "Idempotency key was already used for a different payment", "IDEMPOTENCY_KEY_REUSED"); res.json({ transaction: existing, duplicate: true }); return; }

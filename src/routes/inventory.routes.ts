@@ -1,13 +1,15 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/authenticate.js";
 import { requireBusinessModule } from "../middleware/require-business-module.js";
-import { archiveProduct, createCategory, createProduct, createWarehouse, deleteCategory, deleteProductPermanently, getInventorySettings, getInventorySummary, getProduct, getProductMovements, getProductStock, getStock, issueStock, listCategories, listMovements, listProducts, listWarehouses, receiveStock, updateCategory, updateInventorySettings, updateProduct } from "../controllers/inventory.controller.js";
+import { archiveProduct, bulkImportProducts, createCategory, createProduct, createWarehouse, deleteCategory, deleteProductPermanently, getInventorySettings, getInventorySummary, getProduct, getProductMovements, getProductStock, getStock, issueStock, listCategories, listMovements, listProducts, listWarehouses, lookupProductBarcode, receiveStock, updateCategory, updateInventorySettings, updateProduct } from "../controllers/inventory.controller.js";
 
 export const inventoryRouter = Router();
 inventoryRouter.use(authenticate);
 inventoryRouter.use(requireBusinessModule("inventory"));
 inventoryRouter.get("/products", listProducts);
 inventoryRouter.post("/products", createProduct);
+inventoryRouter.post("/products/import", bulkImportProducts);
+inventoryRouter.post("/barcodes/lookup", lookupProductBarcode);
 inventoryRouter.get("/products/:id/stock", getProductStock);
 inventoryRouter.get("/products/:id/movements", getProductMovements);
 inventoryRouter.get("/products/:id", getProduct);

@@ -4,7 +4,6 @@ import { Business } from "../models/Business.js";
 import { User, UserRole } from "../models/User.js";
 import { ApiError } from "../utils/ApiError.js";
 import { DEFAULT_BUSINESS_MODULES, recommendedBusinessModules } from "../config/business-module-registry.js";
-import { OPTIONAL_SUBSCRIPTION_MODULES } from "../config/subscription-plans.js";
 import { BusinessPlanSubscription } from "../models/BusinessPlanSubscription.js";
 import { startBusinessTrial } from "../services/subscription.service.js";
 
@@ -27,17 +26,12 @@ export const createBusiness: RequestHandler = async (req, res) => {
   if (!user) throw new ApiError(401, "Unauthorized");
   if (user.role !== UserRole.PLATFORM_ADMIN && user.role !== UserRole.BUSINESS_ADMIN) throw new ApiError(403, "Forbidden");
   if (user.role === UserRole.BUSINESS_ADMIN) {
-    const optionalModuleIds = new Set<string>(OPTIONAL_SUBSCRIPTION_MODULES);
-    const optionalSelection = [...new Set((parsed.data.activeModules ?? []).filter((id) => !DEFAULT_BUSINESS_MODULES.some((coreId) => coreId === id)))];
-    if (optionalSelection.length !== 3 || optionalSelection.some((id) => !optionalModuleIds.has(id))) {
-      throw new ApiError(400, "Choose exactly three available optional modules", "INVALID_MODULE_SELECTION");
-    }
     const existingBusiness = await Business.findOne().where("ownerId").equals(user._id);
     if (existingBusiness) {
       const subscription = await BusinessPlanSubscription.findOne().where("businessId").equals(existingBusiness._id).select("_id");
       const chosen = new Set(subscription
         ? existingBusiness.activeModules ?? DEFAULT_BUSINESS_MODULES
-        : [...optionalSelection, ...DEFAULT_BUSINESS_MODULES]);
+        : DEFAULT_BUSINESS_MODULES);
       const { activeModules: _activeModules, ...onboardingFields } = parsed.data;
       existingBusiness.set({ ...onboardingFields, email: parsed.data.email.toLowerCase(), activeModules: [...chosen], recommendedModules: recommendedBusinessModules(parsed.data.businessCategory), onboardingStatus: "completed", onboardingCompletedAt: existingBusiness.onboardingCompletedAt ?? new Date(), status: "active" });
       await existingBusiness.save();
@@ -50,13 +44,8 @@ export const createBusiness: RequestHandler = async (req, res) => {
       return;
     }
   }
-  const { name, email, activeModules, businessCategory, ...optionalFields } = parsed.data;
-  const optionalModuleIds = new Set<string>(OPTIONAL_SUBSCRIPTION_MODULES);
-  const optionalSelection = [...new Set((activeModules ?? []).filter((id) => !DEFAULT_BUSINESS_MODULES.some((coreId) => coreId === id)))];
-  if (optionalSelection.length !== 3 || optionalSelection.some((id) => !optionalModuleIds.has(id))) {
-    throw new ApiError(400, "Choose exactly three available optional modules", "INVALID_MODULE_SELECTION");
-  }
-  const selected = new Set([...optionalSelection, ...DEFAULT_BUSINESS_MODULES]);
+  const { name, email, businessCategory, ...optionalFields } = parsed.data;
+  const selected = new Set(DEFAULT_BUSINESS_MODULES);
   if (await Business.findOne().where("name").equals(name)) throw new ApiError(409, "Business name already exists. Please choose a different name.");
   if (await Business.findOne().where("email").equals(email.toLowerCase())) throw new ApiError(409, "Business already exists");
   const business = await Business.create({ name, email: email.toLowerCase(), ...optionalFields, businessCategory, activeModules: [...selected], recommendedModules: recommendedBusinessModules(businessCategory), onboardingStatus: "completed", onboardingCompletedAt: new Date(), ownerId: user._id, status: "active" });

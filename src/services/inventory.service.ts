@@ -29,7 +29,10 @@ function stableHash(value: unknown) { return createHash("sha256").update(JSON.st
 export function calculateBalanceChange(input: { quantityBefore: number; inventoryValue: number; averageCost: number; direction: "in" | "out"; quantity: number; unitCost?: number; allowNegativeStock: boolean }) {
   const delta = input.direction === "in" ? input.quantity : -input.quantity;
   const quantityAfter = input.quantityBefore + delta;
-  if (quantityAfter < 0 && !input.allowNegativeStock) throw new ApiError(409, "Insufficient stock at the selected warehouse", "INSUFFICIENT_STOCK");
+  if (quantityAfter < 0 && !input.allowNegativeStock) {
+    const available = Math.max(0, input.quantityBefore);
+    throw new ApiError(409, `Only ${available} unit${available === 1 ? "" : "s"} are available, but this action requires ${input.quantity}.`, "INSUFFICIENT_STOCK", { details: { available, requested: input.quantity } });
+  }
   const unitCost = input.direction === "in" ? input.unitCost ?? 0 : input.averageCost;
   const costedQuantity = input.direction === "out" ? Math.min(input.quantity, Math.max(0, input.quantityBefore)) : input.quantity;
   const totalValue = Math.round(costedQuantity * unitCost * 100) / 100;

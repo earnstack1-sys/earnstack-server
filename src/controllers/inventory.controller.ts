@@ -34,12 +34,16 @@ function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function duplicateKeyError(error: unknown): never {
-  if ((error as { code?: number }).code === 11000)
-    throw new ApiError(
-      409,
-      "A product with that SKU or barcode already exists in this business",
-      "DUPLICATE_PRODUCT_IDENTIFIER",
-    );
+  if ((error as { code?: number }).code === 11000) {
+    const duplicate = error as { keyPattern?: Record<string, unknown>; keyValue?: Record<string, unknown> };
+    const fields = Object.keys(duplicate.keyPattern ?? {});
+    const identifier = String(duplicate.keyValue?.identifierKeys ?? "");
+    if (fields.includes("identifierKeys") && identifier.startsWith("sku:")) throw new ApiError(409, "This SKU is already assigned to another product in your business.", "PRODUCT_SKU_ALREADY_EXISTS", { field: "sku" });
+    if (fields.includes("identifierKeys") && identifier.startsWith("barcode:")) throw new ApiError(409, "This barcode already belongs to another product or product variant in your business.", "PRODUCT_BARCODE_ALREADY_EXISTS", { field: "barcode" });
+    if (fields.some((field) => /sku/i.test(field))) throw new ApiError(409, "This SKU is already assigned to another product in your business.", "PRODUCT_SKU_ALREADY_EXISTS", { field: "sku" });
+    if (fields.some((field) => /barcode/i.test(field))) throw new ApiError(409, "This barcode already belongs to another product or product variant in your business.", "PRODUCT_BARCODE_ALREADY_EXISTS", { field: "barcode" });
+    throw new ApiError(409, "A product identifier is already assigned to another product. Check the SKU and barcode.", "DUPLICATE_PRODUCT_IDENTIFIER");
+  }
   throw error;
 }
 function namedDuplicateError(error: unknown, message: string, code: string): never {
@@ -126,12 +130,16 @@ async function parseProduct(
   currentId?: string,
 ) {
   const parsed = productSchema.safeParse(body);
-  if (!parsed.success)
-    throw new ApiError(
-      400,
-      parsed.error.issues[0]?.message ?? "Invalid product",
-      "INVALID_PRODUCT",
-    );
+  if (!parsed.success) {
+    const errors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) {
+      const field = issue.path.map(String).join(".");
+      if (!field || errors[field]) continue;
+      const label = field === "name" ? "product name" : field === "sku" ? "SKU" : field === "sellingPrice" ? "selling price" : field === "costPrice" ? "cost price" : field;
+      errors[field] = issue.code === "too_small" ? `Enter a valid ${label}.` : issue.code === "invalid_type" ? `Provide a valid ${label}.` : issue.message;
+    }
+    throw new ApiError(400, "Please correct the highlighted product details.", "INVALID_PRODUCT", { errors });
+  }
   const data = parsed.data;
   if (data.expiryTrackingEnabled || data.batchTrackingEnabled || data.serialTrackingEnabled) throw new ApiError(422, "Batch, expiry and serial tracking are reserved for a later inventory phase", "ADVANCED_TRACKING_NOT_ENABLED");
   if (currentId && data.status === "archived") {
@@ -151,15 +159,8 @@ async function parseProduct(
   ]
     .filter((value): value is string => Boolean(value))
     .map((barcode) => barcode.trim());
-  if (
-    new Set(skus).size !== skus.length ||
-    new Set(barcodes).size !== barcodes.length
-  )
-    throw new ApiError(
-      400,
-      "Product and variant SKUs/barcodes must be unique",
-      "DUPLICATE_PRODUCT_IDENTIFIER",
-    );
+  if (new Set(skus).size !== skus.length) throw new ApiError(409, "This SKU is repeated in the product or its variants. Assign a different SKU to each item.", "PRODUCT_SKU_ALREADY_EXISTS", { field: "variants" });
+  if (new Set(barcodes).size !== barcodes.length) throw new ApiError(409, "This barcode is repeated in the product or its variants. Assign a different barcode to each item.", "PRODUCT_BARCODE_ALREADY_EXISTS", { field: "variants" });
   if (data.variants.length && !data.trackInventory)
     throw new ApiError(
       400,
@@ -203,20 +204,16 @@ async function parseProduct(
   } else if (data.trackInventory) {
     defaultWarehouseId = String((await ensureDefaultWarehouse(businessId))._id);
   }
-  const existing = await Product.findOne({
+  const existingSku = await Product.findOne({
     businessId,
     _id: { $ne: currentId },
-    $or: [
-      { skuKeys: { $in: skus } },
-      ...(barcodes.length ? [{ barcodeKeys: { $in: barcodes } }] : []),
-    ],
+    skuKeys: { $in: skus },
   });
-  if (existing)
-    throw new ApiError(
-      409,
-      "A product with that SKU or barcode already exists in this business",
-      "DUPLICATE_PRODUCT_IDENTIFIER",
-    );
+  if (existingSku) throw new ApiError(409, "This SKU is already assigned to another product in your business.", "PRODUCT_SKU_ALREADY_EXISTS", { field: "sku" });
+  if (barcodes.length) {
+    const existingBarcode = await Product.findOne({ businessId, _id: { $ne: currentId }, barcodeKeys: { $in: barcodes } });
+    if (existingBarcode) throw new ApiError(409, "This barcode already belongs to another product or product variant in your business.", "PRODUCT_BARCODE_ALREADY_EXISTS", { field: "barcode" });
+  }
   let variants: any[] = data.variants;
   if (currentId) {
     const current = await Product.findOne({ _id: currentId, businessId }).select("variants trackInventory");
@@ -308,6 +305,8 @@ export const listProducts: RequestHandler = async (req, res) => {
       { name: { $regex: q, $options: "i" } },
       { sku: { $regex: q, $options: "i" } },
       { barcode: { $regex: q, $options: "i" } },
+      { "variants.sku": { $regex: q, $options: "i" } },
+      { "variants.barcode": { $regex: q, $options: "i" } },
     ];
   }
   const [products, total] = await Promise.all([
@@ -366,6 +365,93 @@ export const createProduct: RequestHandler = async (req, res) => {
   } catch (error) {
     duplicateKeyError(error);
   }
+};
+
+/** Imports catalogue rows in bounded chunks. Stock quantities are never overwritten here. */
+export const bulkImportProducts: RequestHandler = async (req, res) => {
+  const { businessId, actorId } = scope(req);
+  const parsed = z.object({ rows: z.array(z.record(z.string(), z.unknown())).min(1).max(250) }).safeParse(req.body);
+  if (!parsed.success) throw new ApiError(400, "Upload between 1 and 250 product rows per batch", "INVALID_PRODUCT_IMPORT");
+  const createdProducts: { row: number; id: string; name: string }[] = [];
+  const errors: { row: number; message: string }[] = [];
+  for (const [index, row] of parsed.data.rows.entries()) {
+    const rowNumber = index + 2;
+    try {
+      const rawStock = row.initialStock ?? row.stock;
+      const initialStock = rawStock == null || String(rawStock).trim() === "" ? 0 : Number(rawStock);
+      if (!Number.isFinite(initialStock) || initialStock < 0)
+        throw new ApiError(400, "Initial stock must be a non-negative number", "INVALID_IMPORT_STOCK");
+      if (Number.isFinite(initialStock) && initialStock > 0)
+        throw new ApiError(400, "This import only creates catalogue records. Receive opening stock through the stock ledger after import.", "IMPORT_STOCK_REQUIRES_LEDGER");
+      let categoryId = String(row.categoryId ?? "").trim();
+      const categoryName = String(row.categoryName ?? row.category ?? "").trim();
+      if (!categoryId && categoryName) {
+        const category = await ProductCategory.findOne({ businessId, name: { $regex: `^${escapeRegex(categoryName)}$`, $options: "i" }, status: "active" }).select("_id").lean();
+        if (!category) throw new ApiError(400, `Category “${categoryName}” does not exist in this business`, "INVALID_CATEGORY");
+        categoryId = String(category._id);
+      }
+      const body = {
+        name: String(row.name ?? row.productName ?? "").trim(),
+        description: String(row.description ?? "").trim(),
+        sku: String(row.sku ?? "").trim(),
+        barcode: String(row.barcode ?? "").trim(),
+        categoryId,
+        brand: String(row.brand ?? "").trim(),
+        productType: String(row.productType ?? "physical").trim().toLowerCase(),
+        costPrice: Number(row.costPrice ?? 0),
+        sellingPrice: Number(row.sellingPrice ?? row.price),
+        wholesalePrice: row.wholesalePrice === "" || row.wholesalePrice == null ? undefined : Number(row.wholesalePrice),
+        taxRate: Number(row.taxRate ?? 0),
+        trackInventory: row.trackInventory === false || String(row.trackInventory).toLowerCase() === "false" ? false : true,
+        reorderLevel: Number(row.reorderLevel ?? row.minimumStock ?? 0),
+        unitOfMeasurement: String(row.unitOfMeasurement ?? row.unit ?? "piece").trim(),
+        status: String(row.status ?? "active").trim().toLowerCase(),
+      };
+      const input = await parseProduct(body, businessId);
+      const product = await Product.create({ businessId, ...input, createdBy: actorId, updatedBy: actorId });
+      createdProducts.push({ row: rowNumber, id: String(product._id), name: product.name });
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : (error as { code?: number }).code === 11000 ? "SKU or barcode already exists in this business" : error instanceof Error ? error.message : "This row could not be imported";
+      errors.push({ row: rowNumber, message });
+    }
+  }
+  res.status(errors.length ? 207 : 201).json({ total: parsed.data.rows.length, imported: createdProducts.length, failed: errors.length, createdProducts, errors, stockPolicy: "Stock values are not imported. Use the stock ledger to receive opening stock." });
+};
+
+/** Resolve a scanned barcode only within the authenticated business. */
+export const lookupProductBarcode: RequestHandler = async (req, res) => {
+  const { businessId } = scope(req);
+  const parsed = z.object({ barcode: z.string().trim().min(1).max(100) }).safeParse(req.body);
+  if (!parsed.success) throw new ApiError(400, "Enter a valid barcode", "INVALID_BARCODE");
+  const barcode = parsed.data.barcode;
+  const products = await Product.find({
+    businessId,
+    status: "active",
+    $or: [{ barcode }, { "variants.barcode": barcode }],
+  }).select("name sku barcode barcodeKeys sellingPrice taxRate trackInventory unitOfMeasurement status variants").limit(3).lean();
+  const matches = products.flatMap((product) => {
+    const variants = product.variants.filter((variant) => variant.status === "active" && variant.barcode === barcode);
+    return [
+      ...variants.map((variant) => ({ product, variant })),
+      ...(product.barcode === barcode ? [{ product, variant: undefined }] : []),
+    ];
+  });
+  if (!matches.length) throw new ApiError(404, "We couldn't find a product with this barcode. Check the code or search by product name.", "PRODUCT_NOT_FOUND", { field: "barcode" });
+  if (matches.length !== 1) throw new ApiError(409, "This barcode is assigned more than once. Ask a business administrator to resolve the duplicate before selling it.", "BARCODE_ASSIGNMENT_CONFLICT");
+  const { product, variant } = matches[0]!;
+  if (!variant && product.variants.some((item) => item.status === "active"))
+    throw new ApiError(409, "This barcode points to a product with variants. Assign a barcode to each sellable variant before scanning it.", "BARCODE_VARIANT_REQUIRED");
+  const balanceQuery = InventoryBalance.find({ businessId, productId: product._id, variantId: variant ? variant._id : { $in: [null] } }).select("quantityOnHand").lean();
+  const balances = await balanceQuery;
+  res.json({ item: {
+    _id: String(product._id), productId: String(product._id),
+    ...(variant ? { variantId: String(variant._id), variantName: variant.name } : {}),
+    name: variant ? `${product.name} · ${variant.name}` : product.name,
+    sku: variant?.sku ?? product.sku, barcode, sellingPrice: variant?.sellingPrice ?? product.sellingPrice,
+    taxRate: product.taxRate, trackInventory: product.trackInventory,
+    stockOnHand: balances.reduce((total, balance) => total + balance.quantityOnHand, 0),
+    unitOfMeasurement: product.unitOfMeasurement, status: product.status,
+  } });
 };
 
 export const getProduct: RequestHandler = async (req, res) => {

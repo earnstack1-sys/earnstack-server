@@ -4,16 +4,20 @@ import { User } from "../models/User.js";
 import { Business } from "../models/Business.js";
 import { verifyAccessToken } from "../services/token.service.js";
 
+function authenticationError(res: Parameters<RequestHandler>[1], status: number, code: string, message: string): void {
+  res.status(status).json({ success: false, code, message, error: { code, message } });
+}
+
 export const authenticate: RequestHandler = async (req, res, next) => {
   const header = req.header("authorization");
   const token = header?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) {
-    res.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Authentication is required" } });
+    authenticationError(res, 401, "AUTHENTICATION_REQUIRED", "Sign in to continue.");
     return;
   }
   const claims = verifyAccessToken(token);
   if (!claims) {
-    res.status(401).json({ error: { code: "INVALID_ACCESS_TOKEN", message: "Your session has expired" } });
+    authenticationError(res, 401, "SESSION_EXPIRED", "Your session has expired. Sign in again to continue.");
     return;
   }
   const [session, user] = await Promise.all([
@@ -21,13 +25,13 @@ export const authenticate: RequestHandler = async (req, res, next) => {
     User.findOne().where("_id").equals(claims.sub).select("role businessId staffRole status"),
   ]);
   if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now() || !user || user.status === "blocked" || user.status === "inactive") {
-    res.status(401).json({ error: { code: "SESSION_REVOKED", message: "Your session is no longer active" } });
+    authenticationError(res, 401, "SESSION_EXPIRED", "Your session is no longer active. Sign in again to continue.");
     return;
   }
   if (user.businessId) {
     const business = await Business.findOne().where("_id").equals(user.businessId).select("adminSuspendedAt");
     if (business?.adminSuspendedAt) {
-      res.status(403).json({ error: { code: "BUSINESS_SUSPENDED", message: "This business has been suspended by the platform. Contact support." } });
+      authenticationError(res, 403, "BUSINESS_SUSPENDED", "This business account is currently suspended. Contact EarnStack support for help.");
       return;
     }
   }

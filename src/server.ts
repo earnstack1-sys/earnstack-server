@@ -12,6 +12,8 @@ import { ensureBusinessModuleDefaults } from "./services/business-modules.servic
 import { ensureDeveloperApiIndexes } from "./services/developer-api-index.service.js";
 import { ensureBusinessIntelligenceIndexes } from "./modules/business-intelligence/business-intelligence.controller.js";
 import { ensureSubscriptionIndexes } from "./services/subscription.service.js";
+import { ensureGoogleAuthIndexes } from "./services/google-auth-index.service.js";
+import { ensureAuthSecurityIndexes } from "./services/auth-security-index.service.js";
 
 let shuttingDown = false;
 try {
@@ -24,6 +26,8 @@ try {
   await ensureDeveloperApiIndexes();
   await ensureBusinessIntelligenceIndexes();
   await ensureSubscriptionIndexes();
+  await ensureGoogleAuthIndexes();
+  await ensureAuthSecurityIndexes();
 } catch (error) {
   logger.fatal({ err: error }, "Failed to connect to MongoDB");
   process.exit(1);

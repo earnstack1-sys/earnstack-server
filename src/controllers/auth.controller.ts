@@ -1,11 +1,13 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { corsOrigins } from "../config/env.js";
+import { corsOrigins, env } from "../config/env.js";
+import { logger } from "../config/logger.js";
 import { AuthSession } from "../models/AuthSession.js";
 import { Business } from "../models/Business.js";
 import { User, UserRole } from "../models/User.js";
+import { LoginAttempt } from "../models/LoginAttempt.js";
 import {
   clearRefreshCookie,
   createAccessToken,
@@ -18,6 +20,12 @@ import {
   toPublicUser,
   verifyAccessToken,
 } from "../services/token.service.js";
+import { renderEmail, sendEmail } from "../services/email.service.js";
+
+const failedLoginThreshold = 4;
+const loginLockoutMs = 3 * 60_000;
+const resetEmailThreshold = 8;
+const resetEmailCooldownMs = 24 * 60 * 60_000;
 
 const credentialsSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -48,11 +56,95 @@ function publishSession(
 
 function failLogin(
   res: Parameters<RequestHandler>[1],
-  message = "Invalid email or password",
+  message = "Email or password is incorrect. Check your details and try again.",
 ): void {
   res
     .status(401)
     .json({ error: { code: "INVALID_CREDENTIALS", message }, message });
+}
+
+function respondLoginLocked(res: Parameters<RequestHandler>[1], seconds: number): void {
+  const retryAfterSeconds = Math.max(1, seconds);
+  const message = `Too many unsuccessful sign-in attempts. Try again in ${Math.floor(retryAfterSeconds / 60)}:${String(retryAfterSeconds % 60).padStart(2, "0")}. If you forgot your password, use Forgot password to request a reset link.`;
+  res.setHeader("Retry-After", String(retryAfterSeconds));
+  res.status(429).json({
+    error: { code: "LOGIN_LOCKED", message, retryAfterSeconds },
+    message,
+    retryAfterSeconds,
+  });
+}
+
+function loginAttemptKey(email: string, ip: string): string {
+  return createHmac("sha256", env.AUTH_ACCESS_TOKEN_SECRET)
+    .update(`${email.toLowerCase()}\n${ip}`)
+    .digest("hex");
+}
+
+async function sendRepeatedFailureResetEmail(user: InstanceType<typeof User>): Promise<void> {
+  if (!user.email) return;
+  const now = new Date();
+  const resetToken = randomBytes(32).toString("hex");
+  const sentAfter = new Date(now.getTime() - resetEmailCooldownMs);
+  const claimed = await User.updateOne({
+    _id: user._id,
+    $or: [
+      { loginResetEmailSentAt: { $exists: false } },
+      { loginResetEmailSentAt: { $lte: sentAfter } },
+    ],
+  }, { $set: {
+    loginResetEmailSentAt: now,
+    resetPasswordToken: resetToken,
+    resetPasswordExpires: new Date(now.getTime() + 60 * 60_000),
+  } });
+  if (claimed.modifiedCount !== 1) return;
+  const resetUrl = `${env.CLIENT_APP_URL}/auth/reset-password?token=${encodeURIComponent(resetToken)}`;
+  try {
+    await sendEmail({
+      to: user.email,
+      from: env.EMAIL_FROM,
+      subject: "Reset your EarnStack password",
+      html: renderEmail({
+        title: "Need help signing in?",
+        recipientName: user.name,
+        contentHtml: "<p>We noticed several unsuccessful attempts to sign in to your EarnStack account. If you have forgotten your password, use the button below to choose a new one. If this was not you, you can ignore this email.</p>",
+        action: { label: "Reset password", url: resetUrl },
+      }),
+    });
+  } catch (error) {
+    await User.updateOne({ _id: user._id, loginResetEmailSentAt: now }, {
+      $unset: { loginResetEmailSentAt: 1, resetPasswordToken: 1, resetPasswordExpires: 1 },
+    });
+    throw error;
+  }
+}
+
+async function recordFailedLogin(key: string, user: InstanceType<typeof User> | null): Promise<{ retryAfterSeconds?: number }> {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60_000);
+  const existingAttempt = await LoginAttempt.findOne().where("key").equals(key);
+  if (existingAttempt && existingAttempt.expiresAt.getTime() <= now.getTime()) {
+    await LoginAttempt.updateOne({ key }, { $set: { failedAttempts: 1, expiresAt }, $unset: { lockedUntil: 1 } });
+  } else {
+    try {
+      await LoginAttempt.updateOne({ key }, { $inc: { failedAttempts: 1 }, $set: { expiresAt } }, { upsert: true });
+    } catch (error) {
+      // Concurrent first attempts can race on the unique key. Retry the increment
+      // against the record that won the upsert rather than losing a failed try.
+      if (error && typeof error === "object" && "code" in error && error.code === 11000) {
+        await LoginAttempt.updateOne({ key }, { $inc: { failedAttempts: 1 }, $set: { expiresAt } });
+      } else throw error;
+    }
+  }
+  const attempt = await LoginAttempt.findOne().where("key").equals(key);
+  const attempts = attempt?.failedAttempts ?? 0;
+  if (attempts >= resetEmailThreshold && attempts % failedLoginThreshold === 0 && user) {
+    void sendRepeatedFailureResetEmail(user).catch((error) => logger.warn({ err: error }, "Repeated sign-in alert email could not be delivered"));
+  }
+  if (attempts >= failedLoginThreshold && attempts % failedLoginThreshold === 0) {
+    await LoginAttempt.updateOne({ key }, { $set: { lockedUntil: new Date(now.getTime() + loginLockoutMs), expiresAt } });
+    return { retryAfterSeconds: Math.ceil(loginLockoutMs / 1000) };
+  }
+  return {};
 }
 
 async function linkOwnedBusiness(
@@ -74,16 +166,28 @@ export const login: RequestHandler = async (req, res) => {
     failLogin(res);
     return;
   }
+  const email = parsed.data.email.toLowerCase();
+  const attemptKey = loginAttemptKey(email, req.ip || req.socket.remoteAddress || "unknown");
+  const priorAttempt = await LoginAttempt.findOne()
+    .where("key").equals(attemptKey)
+    .where("expiresAt").gt(Date.now());
+  if (priorAttempt?.lockedUntil && priorAttempt.lockedUntil.getTime() > Date.now()) {
+    respondLoginLocked(res, Math.ceil((priorAttempt.lockedUntil.getTime() - Date.now()) / 1000));
+    return;
+  }
   const user = await User.findOne()
     .where("email")
-    .equals(parsed.data.email.toLowerCase());
+    .equals(email);
   if (
     !user?.password ||
     !(await bcrypt.compare(parsed.data.password, user.password))
   ) {
+    const result = await recordFailedLogin(attemptKey, user);
+    if (result.retryAfterSeconds) { respondLoginLocked(res, result.retryAfterSeconds); return; }
     failLogin(res);
     return;
   }
+  await LoginAttempt.deleteOne({ key: attemptKey });
   if (user.status === "inactive") {
     if (user.deletionScheduledFor && user.deletionScheduledFor.getTime() > Date.now()) {
       res.status(403).json({ error: { code: "ACCOUNT_DELETION_PENDING", message: "This account is inactive and scheduled for deletion. Sign in within 30 days to restore it." }, message: "This account is inactive and scheduled for deletion. Sign in within 30 days to restore it." });
@@ -100,8 +204,8 @@ export const login: RequestHandler = async (req, res) => {
     res
       .status(403)
       .json({
-        error: { code: "ACCOUNT_BLOCKED", message: "ACCOUNT_BLOCKED" },
-        message: "ACCOUNT_BLOCKED",
+        error: { code: "ACCOUNT_BLOCKED", message: "This account is blocked. Contact EarnStack support if you think this is a mistake." },
+        message: "This account is blocked. Contact EarnStack support if you think this is a mistake.",
       });
     return;
   }

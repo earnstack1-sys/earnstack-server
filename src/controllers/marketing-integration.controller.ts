@@ -38,21 +38,12 @@ function integrationStatus(integration: NonNullable<Awaited<ReturnType<typeof ge
 }
 
 export const getMarketingIntegrations: RequestHandler = async (req, res) => {
-  const businessId = requireMarketingAdmin(req);
-  const integration = await getBusinessMarketingIntegration(businessId);
+  if (!req.auth?.businessId || ![UserRole.BUSINESS_ADMIN, UserRole.STAFF].includes(req.auth.role as UserRole)) throw new ApiError(403, "Business access is required");
   res.json({
-    email: {
-      provider: "resend",
-      configured: Boolean(integration?.emailApiKeyEncrypted && integration.emailSenderAddress),
-      senderName: integration?.emailSenderName ?? "",
-      senderAddress: integration?.emailSenderAddress ?? "",
-      replyTo: integration?.emailReplyTo ?? "",
-    },
-    whatsapp: {
-      configured: Boolean(integration?.whatsappAccessTokenEncrypted && integration.whatsappPhoneNumberId && integration.whatsappBusinessAccountId),
-      phoneNumberId: integration?.whatsappPhoneNumberId ?? "",
-      businessAccountId: integration?.whatsappBusinessAccountId ?? "",
-    },
+    sender: "EarnStack",
+    email: { provider: "SendByte", configured: Boolean(env.SENDBYTE_API_KEY) },
+    whatsapp: { provider: "WhatsApp Business Platform", configured: Boolean(env.EARNSTACK_WHATSAPP_ACCESS_TOKEN && env.EARNSTACK_WHATSAPP_PHONE_NUMBER_ID) },
+    sms: { provider: "Sendchamp", configured: Boolean(env.SENDCHAMP_API_KEY) },
   });
 };
 

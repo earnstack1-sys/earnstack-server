@@ -1,6 +1,7 @@
-export const DEFAULT_BUSINESS_MODULES = ["cashback", "invoices"] as const;
+export const DEFAULT_BUSINESS_MODULES = ["cashback", "invoices", "marketing"] as const;
 export const SYSTEM_MANAGED_BUSINESS_MODULES = ["crm", "team"] as const;
-export const MAX_ACTIVE_OPTIONAL_MODULES = 3;
+export const MAX_ACTIVE_OPTIONAL_MODULES = 0;
+export const CUSTOMER_FACING_BUSINESS_MODULES = ["cashback", "invoices", "marketing"] as const;
 export type BusinessModuleId =
   | "cashback"
   | "invoices"
@@ -95,7 +96,8 @@ export const BUSINESS_MODULES: BusinessModuleDefinition[] = [
       "wholesale_distribution",
       "online_business",
     ],
-    defaultEnabled: false,
+    defaultEnabled: true,
+    systemManaged: true,
     available: true,
     subscriptionRequirement: null,
   },
@@ -433,6 +435,16 @@ export const BUSINESS_MODULES: BusinessModuleDefinition[] = [
   // },
 ];
 
+// Keep the complete registry and existing feature code in place, but expose only
+// the current EarnStack product set. This leaves historical business records
+// untouched and makes hidden modules unavailable to navigation and API guards.
+const customerFacingModules = new Set<string>(CUSTOMER_FACING_BUSINESS_MODULES);
+for (const module of BUSINESS_MODULES) {
+  if (module.systemManaged) continue;
+  module.available = customerFacingModules.has(module.id);
+  if (customerFacingModules.has(module.id)) module.defaultEnabled = true;
+}
+
 export function getDashboardActiveModules(
   activeModules: readonly string[],
   optionalLimit: number | "all" = MAX_ACTIVE_OPTIONAL_MODULES,
@@ -464,6 +476,7 @@ export function getDashboardActiveModules(
 export function recommendedBusinessModules(category?: string) {
   return BUSINESS_MODULES.filter(
     (module) =>
+      module.available &&
       !module.systemManaged &&
       category &&
       module.recommendedBusinessTypes.includes(category),

@@ -6,7 +6,7 @@ import { Wallet } from "../models/Wallet.js";
 import { WalletTransaction } from "../models/WalletTransaction.js";
 import { AuthSession } from "../models/AuthSession.js";
 
-const safeUserFields = "-password -securityPin -securityPinExpires -securityPinAttempts -securityPinLastAttempt -emailVerificationCode -emailVerificationCodeExpires -resetPasswordToken -resetPasswordExpires -__v";
+const safeUserFields = "-password -googleSubject -securityPin -securityPinExpires -securityPinAttempts -securityPinLastAttempt -emailVerificationCode -emailVerificationCodeExpires -resetPasswordToken -resetPasswordExpires -__v";
 
 export const getBusinessProfile: RequestHandler = async (req, res) => {
   const userId = req.auth?.userId;

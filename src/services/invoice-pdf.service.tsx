@@ -224,6 +224,7 @@ function InvoiceDocumentContent({ invoice }: { invoice: PdfInvoice }) {
       <Text style={{ fontSize: 6.5, color: "#7B857F" }}>{invoice.footerText || invoice.senderSnapshot?.name || ""}</Text>
       <Text render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} style={{ fontSize: 6.5, color: "#7B857F" }} />
     </View>
+    {invoice.earnStackWatermark === true ? <Text fixed style={{ position: "absolute", bottom: 4, left: 42, right: 42, textAlign: "center", fontSize: 6.5, color: "#9AA19D", letterSpacing: 1.1 }}>EARNSTACK</Text> : null}
   </Page>;
 }
 

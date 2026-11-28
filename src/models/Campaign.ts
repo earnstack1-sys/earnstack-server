@@ -7,7 +7,7 @@ export interface ICampaign {
   name?: string;
   description?: string;
   objective?: string;
-  channel?: "email";
+  channel?: "email" | "whatsapp" | "sms";
   audienceSize?: number;
   idempotencyHash?: string;
   requestHash?: string;
@@ -34,7 +34,7 @@ const CampaignSchema = new Schema<ICampaign>(
     name: { type: String, trim: true, maxlength: 160 },
     description: { type: String, trim: true, maxlength: 1000 },
     objective: { type: String, trim: true, maxlength: 60 },
-    channel: { type: String, enum: ["email"], default: "email" },
+    channel: { type: String, enum: ["email", "whatsapp", "sms"], default: "email" },
     audienceSize: { type: Number, min: 0, default: 0 },
     idempotencyHash: { type: String, select: false },
     requestHash: { type: String, select: false },

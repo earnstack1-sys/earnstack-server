@@ -8,6 +8,7 @@ export class DeepSeekProvider implements AIProvider {
   async complete(messages: AIMessage[]): Promise<AICompletion> {
     if (!env.DEEPSEEK_API_KEY) throw new Error("DeepSeek is not configured. Set DEEPSEEK_API_KEY on the server.");
     const endpoint = `${env.DEEPSEEK_BASE_URL.replace(/\/+$/, "")}/chat/completions`;
+    const model = env.DEEPSEEK_CHAT_MODEL === "deepseek-flash" ? "deepseek-v4-flash" : env.DEEPSEEK_CHAT_MODEL;
 
     for (let attempt = 0; attempt < 2; attempt++) {
       let response: Response;
@@ -19,7 +20,7 @@ export class DeepSeekProvider implements AIProvider {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            model: env.DEEPSEEK_CHAT_MODEL,
+            model,
             messages,
             response_format: { type: "json_object" },
             max_tokens: 1400,

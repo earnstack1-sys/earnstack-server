@@ -31,9 +31,9 @@ import {
   startBusinessTrial,
 } from "../services/subscription.service.js";
 
-const planSchema = z.enum(["basic", "business"]);
-const billingPeriodSchema = z.enum(["monthly", "quarterly", "yearly"]);
-const modulesSchema = z.array(z.string().min(1).max(64)).max(OPTIONAL_SUBSCRIPTION_MODULES.length);
+const planSchema = z.enum(["basic"]);
+const billingPeriodSchema = z.enum(["monthly", "quarterly", "semiannual", "yearly"]);
+const modulesSchema = z.array(z.string().min(1).max(64)).max(0);
 const promoCodeSchema = z.string().trim().min(1).max(64).transform((value) => value.toUpperCase());
 const referenceSchema = z.string().trim().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/);
 const initializeSchema = z.object({
@@ -115,7 +115,7 @@ async function findEligiblePromotion(
 
 export const getSubscriptionPlans: RequestHandler = async (_req, res) => {
   res.json({
-    plans: Object.entries(SUBSCRIPTION_PLANS).map(([id, plan]) => ({
+    plans: Object.entries(SUBSCRIPTION_PLANS).filter(([id]) => id === "free" || id === "basic").map(([id, plan]) => ({
       id,
       ...plan,
       coreModules: CORE_SUBSCRIPTION_MODULES,
@@ -151,11 +151,11 @@ export const getCurrentBusinessSubscription: RequestHandler = async (req, res) =
     cancelAtPeriodEnd: access.subscription.cancelAtPeriodEnd,
     remainingDays: access.remainingDays,
     selectedModules: access.selectedModules,
-    activeModules: business.activeModules,
+    activeModules: business.activeModules?.filter((id: string) => ["cashback", "invoices", "marketing", "crm", "team"].includes(id)),
     entitledModules: access.entitledModules,
     maxActiveOptionalModules: access.maxActiveOptionalModules,
     paymentId: access.subscription.lastPaymentId,
-    message: access.status === "expired" ? "Your access has expired. Upgrade to restore access; your data remains saved." : undefined,
+    message: access.status === "expired" ? "Your access has expired. Subscribe to restore access; your data remains saved." : undefined,
   });
 };
 
@@ -193,7 +193,7 @@ export const startBusinessFreeTrial: RequestHandler = async (req, res) => {
 export const selectBusinessSubscriptionModules: RequestHandler = async (req, res) => {
   const { businessId, userId } = requireBusinessAdmin(req);
   const parsed = moduleSelectionSchema.safeParse(req.body);
-  if (!parsed.success) throw new ApiError(400, "Select exactly three optional modules", "INVALID_MODULE_SELECTION");
+  if (!parsed.success) throw new ApiError(400, "Feature selection is not required for the EarnStack subscription", "INVALID_MODULE_SELECTION");
   res.json(await chooseBusinessModules(businessId, parsed.data.modules, userId));
 };
 
@@ -238,7 +238,7 @@ export const getBusinessPromotionEligibility: RequestHandler = async (req, res) 
         || !["basic", "business"].includes(businessSubscription.plan))) continue;
     const redemptionCount = redemptionCountById.get(promotion._id.toString()) ?? 0;
     if (promotion.maxRedemptions !== undefined && redemptionCount >= promotion.maxRedemptions) continue;
-    const eligibleOffers = promotion.eligiblePlans.flatMap((plan) => promotion.eligibleBillingPeriods
+    const eligibleOffers = promotion.eligiblePlans.filter((plan) => plan === "basic").flatMap((plan) => promotion.eligibleBillingPeriods
       .filter((billingPeriod) => {
         const originalAmount = getPrice(plan, billingPeriod);
         if (promotion.minimumPurchaseAmount !== undefined && originalAmount < promotion.minimumPurchaseAmount) return false;
@@ -287,7 +287,7 @@ export const getPublicSubscriptionPromotions: RequestHandler = async (_req, res)
     promotions: promotions.flatMap((promotion) => {
       const redemptions = counts.get(promotion._id.toString()) ?? 0;
       if (promotion.maxRedemptions !== undefined && redemptions >= promotion.maxRedemptions) return [];
-      const offers = promotion.eligiblePlans.flatMap((plan) => promotion.eligibleBillingPeriods.flatMap((billingPeriod) => {
+      const offers = promotion.eligiblePlans.filter((plan) => plan === "basic").flatMap((plan) => promotion.eligibleBillingPeriods.flatMap((billingPeriod) => {
         const originalAmount = getPrice(plan, billingPeriod);
         if (promotion.minimumPurchaseAmount !== undefined && originalAmount < promotion.minimumPurchaseAmount) return [];
         const finalAmount = calculatePromotionalPrice(promotion, plan, billingPeriod, originalAmount);
@@ -312,7 +312,7 @@ export const getPublicSubscriptionPromotions: RequestHandler = async (_req, res)
 export const initializeBusinessSubscriptionCheckout: RequestHandler = async (req, res) => {
   const { businessId, userId } = requireBusinessAdmin(req);
   const parsed = initializeSchema.safeParse(req.body);
-  if (!parsed.success) throw new ApiError(400, "Plan, billing period and module selections are required");
+  if (!parsed.success) throw new ApiError(400, "Choose a billing period for the EarnStack subscription");
   if (!env.PAYSTACK_SECRET_KEY) throw new ApiError(503, "Online subscription payments are not configured", "PAYSTACK_NOT_CONFIGURED");
   const selectedModules = getPlanSelection(parsed.data.plan, parsed.data.modules);
   const access = await getBusinessEntitlements(businessId);
@@ -500,10 +500,9 @@ async function completeVerifiedSubscriptionPayment(paymentId: string, providerTr
   if (!subscription) throw new ApiError(404, "Business subscription not found");
   const business = await Business.findOne().where("_id").equals(payment.businessId);
   if (!business) throw new ApiError(404, "Business not found");
-  const optionalModulesToKeep = payment.plan === "business"
-    ? business.activeModules ?? []
-    : payment.selectedModules;
-  business.activeModules = [...new Set([...CORE_SUBSCRIPTION_MODULES, ...optionalModulesToKeep])];
+  // Keep legacy module records intact in storage, but only activate the current
+  // product set for customers using the unified subscription.
+  business.activeModules = [...new Set(CORE_SUBSCRIPTION_MODULES)];
   await business.save();
   payment.status = "success";
   payment.providerTransactionId = providerTransactionId;

@@ -7,6 +7,7 @@ import {
   deleteStoreProductPermanently,
   getPublicStore,
   getStore,
+  initializeStore,
   getStoreAnalytics,
   getStoreOrder,
   listStoreDiscounts,
@@ -38,6 +39,7 @@ import { requireBusinessModule } from "../middleware/require-business-module.js"
 
 export const storeRouter = Router();
 storeRouter.use(authenticate, requireBusinessModule("online_store"));
+storeRouter.post("/initialize", initializeStore);
 storeRouter.get("/", getStore);
 storeRouter.patch("/", updateStore);
 storeRouter.patch("/slug", updateStoreSlug);

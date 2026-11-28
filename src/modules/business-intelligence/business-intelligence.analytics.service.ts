@@ -112,9 +112,12 @@ export async function buildBusinessIntelligenceContext(businessId: string, quest
   sources.push({ module: "business_profile", label: "Business profile and active modules" });
 
   if (wantsCustomers && activeModules.includes("crm")) {
-    const [total, newInPeriod, purchasing] = await Promise.all([
-      User.countDocuments({ businessId: businessObjectId, role: UserRole.CUSTOMER, status: "active" }),
-      User.countDocuments({ businessId: businessObjectId, role: UserRole.CUSTOMER, status: "active", createdAt: { $gte: period.start, $lt: period.endExclusive } }),
+    const customerFilter = { businessId: businessObjectId, role: UserRole.CUSTOMER, status: { $in: ["active", "pending"] as const }, archivedAt: { $exists: false } };
+    const [total, activeCount, pendingCount, newInPeriod, purchasing] = await Promise.all([
+      User.countDocuments(customerFilter),
+      User.countDocuments({ ...customerFilter, status: "active" }),
+      User.countDocuments({ ...customerFilter, status: "pending" }),
+      User.countDocuments({ ...customerFilter, createdAt: { $gte: period.start, $lt: period.endExclusive } }),
       activeModules.includes("invoices") ? Invoice.aggregate([
         { $match: { businessId: businessObjectId, documentKind: "invoice", documentStatus: "issued", issuedAt: { $gte: period.start, $lt: period.endExclusive }, customerId: { $exists: true } } },
         { $group: { _id: "$customerId", invoiceCount: { $sum: 1 } } },
@@ -122,7 +125,9 @@ export async function buildBusinessIntelligenceContext(businessId: string, quest
       ]) : Promise.resolve([]),
     ]);
     data.customers = {
-      activeRegisteredCustomers: total,
+      customersOnFile: total,
+      activeRegisteredCustomers: activeCount,
+      pendingCustomers: pendingCount,
       newCustomersInPeriod: newInPeriod,
       ...(activeModules.includes("invoices") ? {
         customersWithIssuedInvoicesInPeriod: purchasing[0]?.purchasingCustomers ?? 0,

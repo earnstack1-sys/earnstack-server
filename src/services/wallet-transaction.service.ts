@@ -8,6 +8,7 @@ import { businessEmailFrom, escapeEmailHtml, renderEmail, sendEmail } from "./em
 import { ApiError } from "../utils/ApiError.js";
 import { logger } from "../config/logger.js";
 import { sendEarnStackCashbackWhatsAppMessage } from "./marketing-integration.service.js";
+import { sendEarnStackSms } from "./customer-messaging.service.js";
 
 export type WalletTransactionType = "credit" | "debit";
 
@@ -117,13 +118,9 @@ export async function processWalletTransaction(input: {
   if (!sameRequest)
     throw new ApiError(409, "Idempotency-Key was already used for a different transaction", "IDEMPOTENCY_CONFLICT");
 
-  if (created && type === "credit" && cashbackAmount > 0 && customer.email) {
-    const money = (value: number) => new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: "NGN",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value);
+  const money = (value: number) => new Intl.NumberFormat("en-NG", { style: "currency", currency: business.currency || "NGN", maximumFractionDigits: 2 }).format(value);
+
+  if (created && type === "credit" && cashbackAmount > 0 && customer.email && customer.communicationPreferences?.cashback.email === true) {
     const detailRow = (label: string, value: number, emphasize = false) =>
       `<tr><td style="padding:12px 0;color:${emphasize ? "#191d26" : "#596273"};font-size:14px;font-weight:${emphasize ? "700" : "400"}">${label}</td><td align="right" style="padding:12px 0;color:${emphasize ? "#c65328" : "#191d26"};font-size:${emphasize ? "18px" : "14px"};font-weight:700">${money(value)}</td></tr>`;
     void sendEmail({
@@ -138,7 +135,7 @@ export async function processWalletTransaction(input: {
       }),
     }).catch(() => undefined);
   }
-  if (created && input.notificationChannel === "mobile" && customer.whatsappOptIn === true
+  if (created && (customer.communicationPreferences?.cashback.whatsapp === true || customer.whatsappOptIn === true)
       && ((type === "credit" && cashbackAmount > 0) || type === "debit")) {
     void sendEarnStackCashbackWhatsAppMessage({
       customer: { name: customer.name, phone: customer.phone, whatsappOptIn: customer.whatsappOptIn },
@@ -149,6 +146,13 @@ export async function processWalletTransaction(input: {
       walletBalance: updatedWallet.balance,
       currency: business.currency,
     }).catch((error) => logger.warn({ err: error, businessId, customerId, transactionId: transaction._id.toString() }, "EarnStack cashback WhatsApp notification failed"));
+  }
+  if (created && (customer.communicationPreferences?.cashback.sms === true || customer.smsOptIn === true) && customer.phone
+      && ((type === "credit" && cashbackAmount > 0) || type === "debit")) {
+    const smsMessage = type === "credit"
+      ? `EarnStack: You earned ${money(cashbackAmount)} cashback at ${business.name}. Purchase ${money(amount)}. Balance ${money(updatedWallet.balance)}.`
+      : `EarnStack: ${money(amount)} cashback was redeemed at ${business.name}. Balance ${money(updatedWallet.balance)}.`;
+    void sendEarnStackSms({ to: customer.phone, message: smsMessage }).catch((error) => logger.warn({ err: error, businessId, customerId, transactionId: transaction._id.toString() }, "EarnStack cashback SMS notification failed"));
   }
   return { wallet: updatedWallet, transaction, cashbackAmount, created };
 }

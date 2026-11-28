@@ -29,6 +29,8 @@ import {
   getBuiltInTemplate,
 } from "../services/invoice-template.catalog.js";
 import { logger } from "../config/logger.js";
+import { getBusinessEntitlements } from "../services/subscription.service.js";
+import { businessEmailFrom, escapeEmailHtml, renderEmail, sendEmail } from "../services/email.service.js";
 
 const objectId = (id: string) => mongoose.isValidObjectId(id);
 function routeId(value: string | string[] | undefined): string {
@@ -55,6 +57,22 @@ function invoiceInputMessage(error: z.ZodError): string {
     ? "Check the invoice details and try again."
     : issue.message;
 }
+function invoiceFieldErrors(error: z.ZodError): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const issue of error.issues) {
+    const field = issue.path.map(String).join(".");
+    if (!field || errors[field]) continue;
+    const itemIndex = issue.path[0] === "items" && /^\d+$/.test(String(issue.path[1] ?? "")) ? Number(issue.path[1]) + 1 : null;
+    if (field === "senderSnapshot.name") errors[field] = "Enter your business name for the invoice.";
+    else if (field === "customerSnapshot.name") errors[field] = "Enter the customer name for the invoice.";
+    else if (itemIndex !== null && issue.path[2] === "name") errors[field] = `Add a description for invoice item ${itemIndex}.`;
+    else if (itemIndex !== null && issue.path[2] === "quantity") errors[field] = `Enter a quantity greater than zero for invoice item ${itemIndex}.`;
+    else if (itemIndex !== null && issue.path[2] === "unitPrice") errors[field] = `Enter a valid unit price for invoice item ${itemIndex}.`;
+    else if (field === "items") errors[field] = "Add at least one complete invoice item.";
+    else errors[field] = issue.code === "invalid_type" || issue.code === "too_small" ? `Check ${field.replace(/([A-Z])/g, " $1").toLowerCase()}.` : issue.message;
+  }
+  return errors;
+}
 function authScope(req: Parameters<RequestHandler>[0]) {
   if (!req.auth?.businessId)
     throw new ApiError(
@@ -66,6 +84,10 @@ function authScope(req: Parameters<RequestHandler>[0]) {
 }
 function asPlain(invoice: any) {
   return invoice?.toObject ? invoice.toObject() : invoice;
+}
+async function invoicePdfData(invoice: any, businessId: string) {
+  const entitlements = await getBusinessEntitlements(businessId);
+  return { ...asPlain(invoice), earnStackWatermark: entitlements.isFreeTrial };
 }
 function immutableRevisionSnapshot(invoice: any) {
   const snapshot = asPlain(invoice);
@@ -257,6 +279,7 @@ export const createInvoice: RequestHandler = async (req, res) => {
       400,
       invoiceInputMessage(parsed.error),
       "INVALID_INVOICE",
+      { errors: invoiceFieldErrors(parsed.error) },
     );
   await validateCustomer(parsed.data, businessId);
   if (!getBuiltInTemplate(parsed.data.templateId))
@@ -344,6 +367,7 @@ export const createQuote: RequestHandler = async (req, res) => {
       400,
       invoiceInputMessage(parsed.error),
       "INVALID_QUOTE",
+      { errors: invoiceFieldErrors(parsed.error) },
     );
   await validateCustomer(parsed.data, businessId);
   if (parsed.data.dueDate < parsed.data.issueDate)
@@ -458,6 +482,7 @@ export const updateInvoice: RequestHandler = async (req, res) => {
       400,
       invoiceInputMessage(parsed.error),
       "INVALID_INVOICE",
+      { errors: invoiceFieldErrors(parsed.error) },
     );
   await validateCustomer(parsed.data, businessId);
   if (!getBuiltInTemplate(parsed.data.templateId))
@@ -676,8 +701,10 @@ export const recordPayment: RequestHandler = async (req, res) => {
       paidAt: z.coerce.date().optional(),
     })
     .safeParse(req.body);
-  if (!parsed.success)
-    throw new ApiError(400, "Enter a valid payment", "INVALID_PAYMENT");
+  if (!parsed.success) {
+    const errors = Object.fromEntries(parsed.error.issues.map((issue) => [issue.path.map(String).join(".") || "payment", issue.path[0] === "amount" ? "The payment amount must be greater than zero." : issue.path[0] === "method" ? "Choose a valid payment method." : issue.message]));
+    throw new ApiError(400, "Please correct the payment details.", "INVALID_PAYMENT_AMOUNT", { errors });
+  }
   if (parsed.data.amount > invoice.amountDue + 0.001)
     throw new ApiError(
       400,
@@ -848,7 +875,7 @@ export const getInvoicePdf: RequestHandler = async (req, res) => {
   const invoice = await findInvoice(routeId(req.params.id), businessId);
   sendPdf(
     res,
-    await renderInvoicePdf(asPlain(invoice)),
+    await renderInvoicePdf(await invoicePdfData(invoice, businessId)),
     invoice.invoiceNumber || "invoice-draft",
   );
 };
@@ -871,7 +898,9 @@ export const sendInvoice: RequestHandler = async (req, res) => {
       "Add a customer email address before sending",
       "CUSTOMER_EMAIL_REQUIRED",
     );
-  if (!env.RESEND_API_KEY)
+  const recipientName = typeof invoice.customerSnapshot.name === "string" ? invoice.customerSnapshot.name : "Customer";
+  const businessName = typeof invoice.senderSnapshot.name === "string" ? invoice.senderSnapshot.name : "Your business";
+  if (!env.SENDBYTE_API_KEY)
     throw new ApiError(
       503,
       "Email delivery is not configured on the server",
@@ -879,36 +908,40 @@ export const sendInvoice: RequestHandler = async (req, res) => {
     );
   const token = addPublicToken(invoice);
   const publicUrl = `${env.CLIENT_APP_URL}/invoice/public/${token}`;
-  const pdf = await renderInvoicePdf(asPlain(invoice));
+  const pdf = await renderInvoicePdf(await invoicePdfData(invoice, businessId));
   const total = new Intl.NumberFormat("en-NG", {
     style: "currency",
     currency: invoice.currency,
   }).format(invoice.amountDue);
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: env.EMAIL_FROM,
-      to: [recipient],
-      subject: `${invoice.title} ${invoice.invoiceNumber} from ${invoice.senderSnapshot.name}`,
-      text: `Hello ${invoice.customerSnapshot.name},\n\nPlease find invoice ${invoice.invoiceNumber} attached. Outstanding balance: ${total}.\nDue date: ${invoice.dueDate.toLocaleDateString("en-GB")}\nView invoice: ${publicUrl}\n\n${invoice.senderSnapshot.name}`,
-      attachments: [
-        {
-          filename: `${invoice.invoiceNumber}.pdf`,
-          content: pdf.toString("base64"),
-        },
-      ],
-    }),
-  });
-  if (!response.ok)
+  const subject = `${invoice.title} ${invoice.invoiceNumber} from ${businessName}`;
+  const text = `Hello ${recipientName},\n\nPlease find invoice ${invoice.invoiceNumber} attached. Outstanding balance: ${total}.\nDue date: ${invoice.dueDate.toLocaleDateString("en-GB")}\nView invoice: ${publicUrl}\n\n${businessName}`;
+  try {
+    await sendEmail({
+      from: businessEmailFrom(businessName),
+      to: recipient,
+      subject,
+      text,
+      html: renderEmail({
+        title: `Invoice ${invoice.invoiceNumber}`,
+        recipientName,
+        businessName,
+        contentHtml: `<p>Please find your invoice attached as a PDF.</p><p><strong>Outstanding balance:</strong> ${escapeEmailHtml(total)}<br><strong>Due date:</strong> ${invoice.dueDate.toLocaleDateString("en-GB")}</p>`,
+        action: { label: "View invoice", url: publicUrl },
+      }),
+      attachments: [{
+        filename: `${invoice.invoiceNumber || "invoice"}.pdf`,
+        content: pdf.toString("base64"),
+        content_type: "application/pdf",
+      }],
+    });
+  } catch (error) {
+    logger.error({ err: error, invoiceId: invoice._id.toString() }, "Invoice PDF email delivery failed");
     throw new ApiError(
       502,
       "Invoice email delivery failed",
       "EMAIL_DELIVERY_FAILED",
     );
+  }
   invoice.sentAt = new Date();
   invoice.updatedBy = new mongoose.Types.ObjectId(actorId);
   await invoice.save();
@@ -943,6 +976,7 @@ export const previewInvoicePdf: RequestHandler = async (req, res) => {
       await renderInvoicePdf({
         ...data,
         businessId,
+        earnStackWatermark: (await getBusinessEntitlements(businessId)).isFreeTrial,
         documentStatus: "draft",
         cashbackSnapshot: await getCashbackSnapshot(parsed.data, businessId),
       }),
@@ -1145,7 +1179,7 @@ export const getPublicInvoicePdf: RequestHandler = async (req, res) => {
   const invoice = await findPublic(routeId(req.params.token));
   sendPdf(
     res,
-    await renderInvoicePdf(asPlain(invoice)),
+    await renderInvoicePdf(await invoicePdfData(invoice, String(invoice.businessId))),
     invoice.invoiceNumber || "invoice",
   );
 };

@@ -12,10 +12,17 @@ export enum StaffRole {
   STAFF = "STAFF",
 }
 
+export interface ICustomerCommunicationPreferences {
+  cashback: { email: boolean; whatsapp: boolean; sms: boolean };
+  marketing: { email: boolean; whatsapp: boolean; sms: boolean };
+}
+
 export interface IUser {
   _id: Types.ObjectId;
   name: string;
   email?: string;
+  googleSubject?: string;
+  profilePicture?: string;
   phone?: string;
   password?: string;
   role: UserRole;
@@ -29,9 +36,13 @@ export interface IUser {
   customerCode?: string;
   whatsappOptIn: boolean;
   whatsappOptInAt?: Date;
+  smsOptIn: boolean;
+  smsOptInAt?: Date;
+  communicationPreferences?: ICustomerCommunicationPreferences;
   archivedAt?: Date;
   deactivationRequestedAt?: Date;
   deletionScheduledFor?: Date;
+  loginResetEmailSentAt?: Date;
 
   isVerified: boolean;
   securityPin: string;
@@ -60,6 +71,8 @@ const UserSchema = new Schema<IUser>(
     name: { type: String, required: true, trim: true },
 
     email: { type: String, lowercase: true },
+    googleSubject: { type: String, sparse: true, unique: true, index: true },
+    profilePicture: { type: String },
     phone: { type: String },
 
     password: {
@@ -67,7 +80,7 @@ const UserSchema = new Schema<IUser>(
       required: function (this: IUser): boolean {
         return (
           this.role === UserRole.PLATFORM_ADMIN ||
-          this.role === UserRole.BUSINESS_ADMIN
+          (this.role === UserRole.BUSINESS_ADMIN && !this.googleSubject)
         );
       },
     },
@@ -103,9 +116,13 @@ const UserSchema = new Schema<IUser>(
     },
     whatsappOptIn: { type: Boolean, default: false },
     whatsappOptInAt: Date,
+    smsOptIn: { type: Boolean, default: false },
+    smsOptInAt: Date,
+    communicationPreferences: { type: Schema.Types.Mixed, default: undefined },
     archivedAt: Date,
     deactivationRequestedAt: Date,
     deletionScheduledFor: Date,
+    loginResetEmailSentAt: { type: Date, select: false },
 
     /* SUPPORT SECURITY PIN */
     securityPin: String,

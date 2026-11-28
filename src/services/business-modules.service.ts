@@ -7,6 +7,11 @@ import {
 
 /** Additive migration: preserve every feature that existed before module controls were introduced. */
 export async function ensureBusinessModuleDefaults(): Promise<void> {
+  const preservedModuleIds = [
+    ...DEFAULT_BUSINESS_MODULES,
+    "crm",
+    "team",
+  ];
   const legacyModules = BUSINESS_MODULES.filter(
     (module) => module.available && !module.systemManaged,
   ).map((module) => module.id);
@@ -23,6 +28,11 @@ export async function ensureBusinessModuleDefaults(): Promise<void> {
   await Business.updateMany(
     { activeModules: { $exists: true } },
     { $addToSet: { activeModules: { $each: [...DEFAULT_BUSINESS_MODULES] } } },
+  );
+  // Deactivate hidden modules while preserving all of their business records.
+  await Business.updateMany(
+    { activeModules: { $exists: true } },
+    { $pull: { activeModules: { $nin: preservedModuleIds } } },
   );
   const businesses = await Business.collection
     .find(

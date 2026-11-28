@@ -31,7 +31,7 @@ const SubscriptionPaymentSchema = new Schema<SubscriptionPaymentRecord>({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   subscriptionId: { type: Schema.Types.ObjectId, ref: "BusinessPlanSubscription", required: true },
   plan: { type: String, enum: ["basic", "business"], required: true },
-  billingPeriod: { type: String, enum: ["monthly", "quarterly", "yearly"], required: true },
+  billingPeriod: { type: String, enum: ["monthly", "quarterly", "semiannual", "yearly"], required: true },
   selectedModules: { type: [String], default: [] },
   originalAmount: { type: Number, required: true, min: 1 },
   discountAmount: { type: Number, required: true, min: 0 },

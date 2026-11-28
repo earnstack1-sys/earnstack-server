@@ -11,6 +11,13 @@ import {
 } from "../controllers/auth-public.controller.js";
 
 export const authPublicRouter = Router();
+const signupLimit = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 5,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Too many account creation attempts. Please try again later." },
+});
 const authMutationLimit = rateLimit({
   windowMs: 15 * 60_000,
   limit: 10,
@@ -18,7 +25,7 @@ const authMutationLimit = rateLimit({
   legacyHeaders: false,
 });
 
-authPublicRouter.post("/signup", authMutationLimit, signup);
+authPublicRouter.post("/signup", signupLimit, authMutationLimit, signup);
 authPublicRouter.post("/verify-with-code", authMutationLimit, verifyEmailCode);
 authPublicRouter.post("/resend-verification-code", authMutationLimit, resendVerificationCode);
 authPublicRouter.post("/resend-verification", authMutationLimit, resendVerificationLink);

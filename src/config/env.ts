@@ -13,6 +13,12 @@ const envSchema = z.object({
     .default("info"),
   REQUEST_BODY_LIMIT: z.string().default("1mb"),
   RESEND_API_KEY: z.string().optional(),
+  SENDBYTE_API_KEY: z.string().optional(),
+  SENDBYTE_FROM: z.string().default("EarnStack <hello@mailsend.earnstack.ng>"),
+  SENDCHAMP_API_KEY: z.string().optional(),
+  SENDCHAMP_SENDER_NAME: z.string().default("Earnstackng"),
+  SENDCHAMP_ROUTE: z.string().default("international"),
+  EARNSTACK_WHATSAPP_CAMPAIGN_TEMPLATE: z.string().trim().min(1).default("earnstack_marketing_campaign"),
   PAYSTACK_SECRET_KEY: z.string().optional(),
   PAYSTACK_PUBLIC_KEY: z.string().optional(),
   CRON_SECRET: z.string().min(32).optional(),
@@ -28,6 +34,9 @@ const envSchema = z.object({
     .string()
     .default("Earnstack <onboarding@sendmail.earnstack.ng>"),
   CLIENT_APP_URL: z.string().url().default("http://localhost:3000"),
+  GOOGLE_CLIENT_ID: z.preprocess((value) => value === "" ? undefined : value, z.string().trim().min(1).optional()),
+  GOOGLE_CLIENT_SECRET: z.preprocess((value) => value === "" ? undefined : value, z.string().trim().min(1).optional()),
+  GOOGLE_CALLBACK_URL: z.preprocess((value) => value === "" ? undefined : value, z.string().url().optional()),
   STORE_BASE_DOMAIN: z
     .string()
     .regex(/^[a-z0-9.-]+$/)
@@ -79,7 +88,7 @@ const envSchema = z.object({
       "DEEPSEEK_BASE_URL must use HTTPS",
     )
     .default("https://api.deepseek.com"),
-  DEEPSEEK_CHAT_MODEL: z.string().trim().min(1).default("deepseek-flash"),
+  DEEPSEEK_CHAT_MODEL: z.string().trim().min(1).default("deepseek-v4-flash"),
   AUTH_ACCESS_TOKEN_SECRET: z
     .string()
     .min(32, "AUTH_ACCESS_TOKEN_SECRET must contain at least 32 characters"),

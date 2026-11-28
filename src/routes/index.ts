@@ -16,10 +16,17 @@ import { financeRouter } from "./finance.routes.js";
 import { paymentsRouter } from "./payments.routes.js";
 import { posRouter } from "./pos.routes.js";
 import { reportsRouter } from "./reports.routes.js";
-import { productsRouter, publicStoreRouter, storeRouter } from "./store.routes.js";
+import {
+  productsRouter,
+  publicStoreRouter,
+  storeRouter,
+} from "./store.routes.js";
 import { developerManagementRouter } from "./developer-api.routes.js";
 import { businessIntelligenceRouter } from "../modules/business-intelligence/business-intelligence.routes.js";
-import { getPublicSubscriptionPromotions, handlePaystackSubscriptionWebhook } from "../controllers/business-subscription.controller.js";
+import {
+  getPublicSubscriptionPromotions,
+  handlePaystackSubscriptionWebhook,
+} from "../controllers/business-subscription.controller.js";
 
 export const apiRouter = Router();
 apiRouter.use(healthRouter);
@@ -28,7 +35,10 @@ apiRouter.use("/auth", authPublicRouter);
 apiRouter.use("/auth", authRouter);
 apiRouter.use("/user", userRouter);
 apiRouter.use("/security", securityRouter);
-apiRouter.get("/subscriptions/public-promotions", getPublicSubscriptionPromotions);
+apiRouter.get(
+  "/subscriptions/public-promotions",
+  getPublicSubscriptionPromotions,
+);
 apiRouter.use("/subscriptions", subscriptionRouter);
 apiRouter.post("/webhooks/paystack", handlePaystackSubscriptionWebhook);
 apiRouter.use("/business/campaigns/unsubscribe", campaignPublicRouter);
