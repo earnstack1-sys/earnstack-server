@@ -1,5 +1,11 @@
-import "dotenv/config";
+import dotenv from "dotenv";
 import { z } from "zod";
+
+// cPanel production deployments use .env.prod; local development uses .env.
+// Values already supplied by the host environment take precedence.
+dotenv.config({
+  path: process.env.NODE_ENV === "production" ? ".env" : ".env",
+});
 
 const envSchema = z.object({
   NODE_ENV: z
@@ -19,7 +25,11 @@ const envSchema = z.object({
   SENDCHAMP_API_KEY: z.string().optional(),
   SENDCHAMP_SENDER_NAME: z.string().default("Earnstackng"),
   SENDCHAMP_ROUTE: z.string().default("international"),
-  EARNSTACK_WHATSAPP_CAMPAIGN_TEMPLATE: z.string().trim().min(1).default("earnstack_marketing_campaign"),
+  EARNSTACK_WHATSAPP_CAMPAIGN_TEMPLATE: z
+    .string()
+    .trim()
+    .min(1)
+    .default("earnstack_marketing_campaign"),
   PAYSTACK_SECRET_KEY: z.string().optional(),
   PAYSTACK_PUBLIC_KEY: z.string().optional(),
   CRON_SECRET: z.string().min(32).optional(),
@@ -35,9 +45,18 @@ const envSchema = z.object({
     .string()
     .default("Earnstack <onboarding@sendmail.earnstack.ng>"),
   CLIENT_APP_URL: z.string().url().default("http://localhost:3000"),
-  GOOGLE_CLIENT_ID: z.preprocess((value) => value === "" ? undefined : value, z.string().trim().min(1).optional()),
-  GOOGLE_CLIENT_SECRET: z.preprocess((value) => value === "" ? undefined : value, z.string().trim().min(1).optional()),
-  GOOGLE_CALLBACK_URL: z.preprocess((value) => value === "" ? undefined : value, z.string().url().optional()),
+  GOOGLE_CLIENT_ID: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().trim().min(1).optional(),
+  ),
+  GOOGLE_CLIENT_SECRET: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().trim().min(1).optional(),
+  ),
+  GOOGLE_CALLBACK_URL: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().url().optional(),
+  ),
   STORE_BASE_DOMAIN: z
     .string()
     .regex(/^[a-z0-9.-]+$/)

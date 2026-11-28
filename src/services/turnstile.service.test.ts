@@ -18,13 +18,14 @@ function request(origin?: string): Request {
   } as Request;
 }
 
-test("requires a token even when the request has no browser origin", async () => {
+test("skips browser verification for native requests without an Origin", async () => {
+  await verifyHuman(request(), undefined, "signup");
+});
+
+test("requires a token for browser requests", async () => {
   await assert.rejects(
-    verifyHuman(request(), undefined, "signup"),
-    (error: unknown) =>
-      error instanceof ApiError &&
-      error.statusCode === 400 &&
-      error.code === "CAPTCHA_REQUIRED",
+    verifyHuman(request("https://earnstack.test"), undefined, "signup"),
+    (error: unknown) => error instanceof ApiError && error.statusCode === 400 && error.code === "CAPTCHA_REQUIRED",
   );
 });
 
@@ -37,9 +38,9 @@ test("accepts only a verified token with an allowed hostname and matching action
   }), { status: 200 });
 
   try {
-    await verifyHuman(request(), "one-time-token", "signin");
+    await verifyHuman(request("https://earnstack.test"), "one-time-token", "signin");
     await assert.rejects(
-      verifyHuman(request(), "one-time-token", "signup"),
+      verifyHuman(request("https://earnstack.test"), "one-time-token", "signup"),
       (error: unknown) => error instanceof ApiError && error.code === "CAPTCHA_FAILED",
     );
     globalThis.fetch = async () => new Response(JSON.stringify({
@@ -48,7 +49,7 @@ test("accepts only a verified token with an allowed hostname and matching action
       action: "signin",
     }), { status: 200 });
     await assert.rejects(
-      verifyHuman(request(), "one-time-token", "signin"),
+      verifyHuman(request("https://earnstack.test"), "one-time-token", "signin"),
       (error: unknown) => error instanceof ApiError && error.code === "CAPTCHA_FAILED",
     );
   } finally {

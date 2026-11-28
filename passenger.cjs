@@ -1,5 +1,7 @@
 "use strict";
 
+process.env.NODE_ENV ??= "production";
+
 import("./dist/server.js")
   .then(() => {
     console.log("EarnStack server started successfully.");

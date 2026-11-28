@@ -15,6 +15,10 @@ export async function verifyHuman(
   action: HumanVerificationAction,
 ): Promise<void> {
   const origin = req.header("origin");
+  // Native app requests do not include a browser Origin. Turnstile protects
+  // browser-based auth only; mobile auth must not launch a web challenge.
+  const isWebRequest = Boolean(origin && corsOrigins.includes(origin));
+  if (!isWebRequest) return;
   if (!env.TURNSTILE_SECRET_KEY) {
     throw new ApiError(503, "Human verification is not configured yet. Please try again later.", "CAPTCHA_UNAVAILABLE");
   }

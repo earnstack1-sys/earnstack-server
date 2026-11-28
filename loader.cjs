@@ -1,3 +1,5 @@
+process.env.NODE_ENV ??= "production";
+
 import("./dist/server.js")
   .then(() => {
     console.log("Earnstack API started successfully.");

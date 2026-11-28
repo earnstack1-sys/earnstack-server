@@ -7,12 +7,20 @@ export async function sendEmail(input: {
   subject: string;
   html: string;
   text?: string;
-  attachments?: Array<{ filename: string; content: string; content_type: string }>;
+  attachments?: Array<{
+    filename: string;
+    content: string;
+    content_type: string;
+  }>;
 }): Promise<string | undefined> {
-  if (!env.RESEND_API_KEY) throw new Error("Resend transactional email is not configured");
+  if (!env.RESEND_API_KEY)
+    throw new Error("Resend transactional email is not configured");
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify({
       from: input.from ?? env.EMAIL_FROM,
       ...(input.replyTo ? { reply_to: input.replyTo } : {}),
@@ -23,12 +31,15 @@ export async function sendEmail(input: {
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     }),
   });
-  const payload = await response.json().catch(() => ({})) as {
+  const payload = (await response.json().catch(() => ({}))) as {
     id?: unknown;
     error?: { message?: unknown };
   };
   if (!response.ok) {
-    const reason = typeof payload.error?.message === "string" ? payload.error.message : `HTTP ${response.status}`;
+    const reason =
+      typeof payload.error?.message === "string"
+        ? payload.error.message
+        : `HTTP ${response.status}`;
     throw new Error(`Resend email delivery failed: ${reason}`);
   }
   const result = payload;
@@ -43,10 +54,14 @@ export async function sendCampaignEmail(input: {
   subject: string;
   html: string;
 }): Promise<string | undefined> {
-  if (!env.SENDBYTE_API_KEY) throw new Error("Campaign email delivery is not configured");
+  if (!env.SENDBYTE_API_KEY)
+    throw new Error("Campaign email delivery is not configured");
   const response = await fetch("https://api.sendbyte.africa/v1/emails", {
     method: "POST",
-    headers: { Authorization: `Bearer ${env.SENDBYTE_API_KEY}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${env.SENDBYTE_API_KEY}`,
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify({
       from: input.from ?? env.SENDBYTE_FROM,
       ...(input.replyTo ? { reply_to: input.replyTo } : {}),
@@ -55,18 +70,32 @@ export async function sendCampaignEmail(input: {
       html: input.html,
     }),
   });
-  const result = await response.json().catch(() => ({})) as { id?: unknown; message?: unknown };
+  const result = (await response.json().catch(() => ({}))) as {
+    id?: unknown;
+    message?: unknown;
+  };
   if (!response.ok) {
-    const reason = typeof result.message === "string" ? result.message : `HTTP ${response.status}`;
+    const reason =
+      typeof result.message === "string"
+        ? result.message
+        : `HTTP ${response.status}`;
     throw new Error(`SendByte campaign email delivery failed: ${reason}`);
   }
   return typeof result.id === "string" ? result.id : undefined;
 }
 
 export function escapeEmailHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (character) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  })[character] ?? character);
+  return value.replace(
+    /[&<>"']/g,
+    (character) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[character] ?? character,
+  );
 }
 
 export function renderEmail(input: {
@@ -78,9 +107,10 @@ export function renderEmail(input: {
   unsubscribeUrl?: string;
 }): string {
   const appUrl = new URL(env.CLIENT_APP_URL);
-  const isLocalHost = appUrl.protocol !== "https:"
-    || ["localhost", "127.0.0.1", "0.0.0.0", "::1"].includes(appUrl.hostname)
-    || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(appUrl.hostname);
+  const isLocalHost =
+    appUrl.protocol !== "https:" ||
+    ["localhost", "127.0.0.1", "0.0.0.0", "::1"].includes(appUrl.hostname) ||
+    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(appUrl.hostname);
   const brandLogo = isLocalHost
     ? "https://www.earnstack.ng/images/earnstack/earnlogo.png"
     : new URL("/images/earnstack/earnlogo.png", appUrl).toString();
@@ -122,7 +152,8 @@ export function businessEmailFrom(businessName: string): string {
 }
 
 export function businessCampaignEmailFrom(businessName: string): string {
-  const address = env.SENDBYTE_FROM.match(/<([^<>]+)>/)?.[1] ?? env.SENDBYTE_FROM;
+  const address =
+    env.SENDBYTE_FROM.match(/<([^<>]+)>/)?.[1] ?? env.SENDBYTE_FROM;
   const displayName = `${businessName.replace(/[\r\n"<>]/g, "").trim() || "Your business"} via EarnStack`;
   return `"${displayName}" <${address}>`;
 }
