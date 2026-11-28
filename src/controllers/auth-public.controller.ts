@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import type { RequestHandler } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { corsOrigins, env } from "../config/env.js";
+import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
 import { User, UserRole } from "../models/User.js";
 import { AuthSession } from "../models/AuthSession.js";
@@ -11,7 +11,7 @@ import {
   renderEmail,
   sendEmail,
 } from "../services/email.service.js";
-import { ApiError } from "../utils/ApiError.js";
+import { verifyHuman } from "../services/turnstile.service.js";
 
 const signupSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -39,78 +39,6 @@ const resetSchema = z.object({
   password: z.string().min(6).max(128),
 });
 
-async function verifyWebSignupHuman(
-  req: Parameters<RequestHandler>[0],
-  token?: string,
-): Promise<void> {
-  const origin = req.header("origin");
-  const isWebSignup =
-    req.header("x-earnstack-web-signup") === "1" ||
-    Boolean(origin && corsOrigins.includes(origin));
-  if (!isWebSignup) return;
-
-  if (!env.TURNSTILE_SECRET_KEY) {
-    if (env.NODE_ENV === "development" && !token) return;
-    throw new ApiError(
-      503,
-      "Human verification is not configured yet. Please try again later.",
-      "CAPTCHA_UNAVAILABLE",
-    );
-  }
-  if (!token)
-    throw new ApiError(
-      400,
-      "Complete the human verification before creating your account.",
-      "CAPTCHA_REQUIRED",
-    );
-
-  let response: Response;
-  try {
-    response = await fetch(
-      "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          secret: env.TURNSTILE_SECRET_KEY,
-          response: token,
-        }),
-        signal: AbortSignal.timeout(5000),
-      },
-    );
-  } catch {
-    throw new ApiError(
-      503,
-      "Human verification is temporarily unavailable. Please try again.",
-      "CAPTCHA_UNAVAILABLE",
-    );
-  }
-  if (!response.ok)
-    throw new ApiError(
-      503,
-      "Human verification is temporarily unavailable. Please try again.",
-      "CAPTCHA_UNAVAILABLE",
-    );
-
-  const result = (await response.json().catch(() => null)) as {
-    success?: boolean;
-    hostname?: string;
-    action?: string;
-  } | null;
-  const expectedHostname = origin ? new URL(origin).hostname : undefined;
-  if (
-    !result?.success ||
-    (expectedHostname && result.hostname !== expectedHostname) ||
-    result.action !== "signup"
-  ) {
-    throw new ApiError(
-      400,
-      "Human verification could not be confirmed. Please complete it again.",
-      "CAPTCHA_FAILED",
-    );
-  }
-}
-
 const codeEmail = (name: string, code: string) =>
   renderEmail({
     title: "Welcome to EarnStack",
@@ -129,7 +57,7 @@ export const signup: RequestHandler = async (req, res) => {
       });
     return;
   }
-  await verifyWebSignupHuman(req, parsed.data.captchaToken);
+  await verifyHuman(req, parsed.data.captchaToken, "signup");
   const { name, password } = parsed.data;
   const email = parsed.data.email.toLowerCase();
   if (await User.exists({ email })) {
@@ -158,8 +86,12 @@ export const signup: RequestHandler = async (req, res) => {
       html: codeEmail(name, code),
     });
   } catch (error) {
-    // Preserve the existing signup behavior: account creation succeeds even if email delivery is temporarily unavailable.
     logger.error({ err: error }, "Signup verification email failed");
+    res.status(502).json({
+      error: { code: "VERIFICATION_EMAIL_FAILED", message: "Your account was created, but we couldn't send the verification email. Use Resend verification email to try again." },
+      message: "Your account was created, but we couldn't send the verification email. Use Resend verification email to try again.",
+    });
+    return;
   }
 
   res.status(201).json({

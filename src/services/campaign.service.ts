@@ -6,7 +6,7 @@ import { Business } from "../models/Business.js";
 import { User, UserRole } from "../models/User.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
-import { businessEmailFrom, renderEmail, sendEmail } from "./email.service.js";
+import { businessCampaignEmailFrom, renderEmail, sendCampaignEmail } from "./email.service.js";
 import { sendEarnStackCampaignWhatsApp, sendEarnStackSms } from "./customer-messaging.service.js";
 
 export async function ensureCampaignIndexes(): Promise<void> {
@@ -66,7 +66,7 @@ export async function processCampaign(campaignId: string): Promise<void> {
               contentHtml: legacyContent,
               unsubscribeUrl: unsubscribeUrl.toString(),
             });
-            messageId = await sendEmail({ to: recipient.emailSnapshot!, from: businessEmailFrom(business.name), replyTo: business.email, subject: campaign.subject, html: emailHtml });
+            messageId = await sendCampaignEmail({ to: recipient.emailSnapshot!, from: businessCampaignEmailFrom(business.name), replyTo: business.email, subject: campaign.subject, html: emailHtml });
           } else if (channel === "sms" && customer.phone) {
             messageId = await sendEarnStackSms({ to: recipient.phoneSnapshot!, message: `${campaign.subject}\n${plainMessage}` });
           } else if (channel === "whatsapp" && customer.phone) {

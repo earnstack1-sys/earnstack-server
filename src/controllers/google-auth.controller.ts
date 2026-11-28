@@ -6,6 +6,7 @@ import { corsOrigins, env } from "../config/env.js";
 import { Business } from "../models/Business.js";
 import { GoogleAuthFlow } from "../models/GoogleAuthFlow.js";
 import { User, UserRole } from "../models/User.js";
+import { verifyHuman } from "../services/turnstile.service.js";
 import {
   issueSession,
   setRefreshCookie,
@@ -19,6 +20,10 @@ const mobileRedirect = "earnstack://auth/google";
 const linkStartSchema = z.object({
   client: z.enum(["web", "mobile"]),
   returnTo: z.string().max(512).optional(),
+});
+const signInStartSchema = linkStartSchema.extend({
+  action: z.enum(["signup", "signin"]),
+  captchaToken: z.string().trim().min(1).max(2048).optional(),
 });
 
 function digest(value: string): string {
@@ -179,29 +184,35 @@ function setupError(res: Parameters<RequestHandler>[1]): void {
 }
 
 export const startGoogleSignIn: RequestHandler = async (req, res) => {
-  const client = req.query.client === "mobile" ? "mobile" : "web";
-  const returnTo =
-    typeof req.query.returnTo === "string" ? req.query.returnTo : undefined;
+  const parsed = signInStartSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ message: "Complete the human verification before continuing." });
+    return;
+  }
+  await verifyHuman(req, parsed.data.captchaToken, parsed.data.action);
+  const { client, returnTo } = parsed.data;
+  if (client === "mobile" && !validMobileReturnTo(returnTo)) {
+    res.status(400).json({ message: "Invalid app sign-in callback." });
+    return;
+  }
   try {
-    if (client === "mobile" && !validMobileReturnTo(returnTo)) {
-      res.status(400).send("Invalid app sign-in callback.");
-      return;
-    }
     const flow = await createFlow(client, "sign_in", undefined, returnTo);
     if (client === "web") bindWebBrowser(res, flow.state);
-    res.redirect(302, flow.authorizationUrl);
+    res.json({ authorizationUrl: flow.authorizationUrl });
   } catch (error) {
     if (
       error instanceof Error &&
       error.message === "Google sign-in is not configured."
     ) {
-      res.redirect(
-        302,
-        callbackUrl(client, { error: "not_configured" }, returnTo),
-      );
+      setupError(res);
       return;
     }
-    res.redirect(302, callbackUrl(client, { error: "unavailable" }, returnTo));
+    res.status(503).json({
+      error: {
+        code: "GOOGLE_AUTH_UNAVAILABLE",
+        message: "Google sign-in could not be completed. Please try again shortly.",
+      },
+    });
   }
 };
 

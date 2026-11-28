@@ -21,6 +21,7 @@ import {
   verifyAccessToken,
 } from "../services/token.service.js";
 import { renderEmail, sendEmail } from "../services/email.service.js";
+import { verifyHuman } from "../services/turnstile.service.js";
 
 const failedLoginThreshold = 4;
 const loginLockoutMs = 3 * 60_000;
@@ -30,14 +31,17 @@ const resetEmailCooldownMs = 24 * 60 * 60_000;
 const credentialsSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(1).max(128),
+  captchaToken: z.string().trim().min(1).max(2048).optional(),
 });
 const staffCredentialsSchema = z.object({
   name: z.string().trim().min(1).max(120),
   staffTagId: z.string().trim().min(1).max(128),
+  captchaToken: z.string().trim().min(1).max(2048).optional(),
 });
 const pinCredentialsSchema = z.object({
   email: z.string().trim().email().max(254),
   pin: z.string().min(4).max(32),
+  captchaToken: z.string().trim().min(1).max(2048).optional(),
 });
 const passwordChangeSchema = z.object({
   currentPassword: z.string().min(1).max(128),
@@ -166,6 +170,7 @@ export const login: RequestHandler = async (req, res) => {
     failLogin(res);
     return;
   }
+  await verifyHuman(req, parsed.data.captchaToken, "signin");
   const email = parsed.data.email.toLowerCase();
   const attemptKey = loginAttemptKey(email, req.ip || req.socket.remoteAddress || "unknown");
   const priorAttempt = await LoginAttempt.findOne()
@@ -253,6 +258,7 @@ export const staffLogin: RequestHandler = async (req, res) => {
     failLogin(res, "Please enter your staff name and staff ID");
     return;
   }
+  await verifyHuman(req, parsed.data.captchaToken, "staff_signin");
   const user = await User.findOne()
     .where("name")
     .equals(parsed.data.name)
@@ -310,6 +316,7 @@ export const supportPinLogin: RequestHandler = async (req, res) => {
     failLogin(res, "Invalid or expired PIN");
     return;
   }
+  await verifyHuman(req, parsed.data.captchaToken, "support_pin");
   const user = await User.findOne()
     .where("email")
     .equals(parsed.data.email.toLowerCase());

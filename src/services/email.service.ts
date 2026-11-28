@@ -9,7 +9,41 @@ export async function sendEmail(input: {
   text?: string;
   attachments?: Array<{ filename: string; content: string; content_type: string }>;
 }): Promise<string | undefined> {
-  if (!env.SENDBYTE_API_KEY) throw new Error("Email service is not configured");
+  if (!env.RESEND_API_KEY) throw new Error("Resend transactional email is not configured");
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: input.from ?? env.EMAIL_FROM,
+      ...(input.replyTo ? { reply_to: input.replyTo } : {}),
+      to: [input.to],
+      subject: input.subject,
+      html: input.html,
+      ...(input.text ? { text: input.text } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+    }),
+  });
+  const payload = await response.json().catch(() => ({})) as {
+    id?: unknown;
+    error?: { message?: unknown };
+  };
+  if (!response.ok) {
+    const reason = typeof payload.error?.message === "string" ? payload.error.message : `HTTP ${response.status}`;
+    throw new Error(`Resend email delivery failed: ${reason}`);
+  }
+  const result = payload;
+  return typeof result.id === "string" ? result.id : undefined;
+}
+
+/** Marketing campaign delivery stays on SendByte; account and transactional mail use Resend. */
+export async function sendCampaignEmail(input: {
+  to: string;
+  from?: string;
+  replyTo?: string;
+  subject: string;
+  html: string;
+}): Promise<string | undefined> {
+  if (!env.SENDBYTE_API_KEY) throw new Error("Campaign email delivery is not configured");
   const response = await fetch("https://api.sendbyte.africa/v1/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.SENDBYTE_API_KEY}`, "Content-Type": "application/json" },
@@ -19,12 +53,13 @@ export async function sendEmail(input: {
       to: input.to,
       subject: input.subject,
       html: input.html,
-      ...(input.text ? { text: input.text } : {}),
-      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     }),
   });
-  if (!response.ok) throw new Error("Email could not be delivered");
-  const result = await response.json().catch(() => ({})) as { id?: unknown };
+  const result = await response.json().catch(() => ({})) as { id?: unknown; message?: unknown };
+  if (!response.ok) {
+    const reason = typeof result.message === "string" ? result.message : `HTTP ${response.status}`;
+    throw new Error(`SendByte campaign email delivery failed: ${reason}`);
+  }
   return typeof result.id === "string" ? result.id : undefined;
 }
 
@@ -81,6 +116,12 @@ export function renderEmail(input: {
 }
 
 export function businessEmailFrom(businessName: string): string {
+  const address = env.EMAIL_FROM.match(/<([^<>]+)>/)?.[1] ?? env.EMAIL_FROM;
+  const displayName = `${businessName.replace(/[\r\n"<>]/g, "").trim() || "Your business"} via EarnStack`;
+  return `"${displayName}" <${address}>`;
+}
+
+export function businessCampaignEmailFrom(businessName: string): string {
   const address = env.SENDBYTE_FROM.match(/<([^<>]+)>/)?.[1] ?? env.SENDBYTE_FROM;
   const displayName = `${businessName.replace(/[\r\n"<>]/g, "").trim() || "Your business"} via EarnStack`;
   return `"${displayName}" <${address}>`;

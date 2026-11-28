@@ -5,6 +5,7 @@ import { PlatformAdministrator, PlatformAdminSession } from "./admin.models.js";
 import { User, UserRole } from "../../models/User.js";
 import { env, corsOrigins } from "../../config/env.js";
 import { ApiError } from "../../utils/ApiError.js";
+import { verifyHuman } from "../../services/turnstile.service.js";
 import type { AdminPermission } from "./admin.permissions.js";
 import { canAdmin, permissionsForAdmin } from "./admin.permissions.js";
 
@@ -52,6 +53,11 @@ function safeEqualHex(left: string, right: string): boolean {
 }
 
 export const adminLogin: RequestHandler = async (req, res) => {
+  await verifyHuman(
+    req,
+    typeof req.body?.captchaToken === "string" ? req.body.captchaToken : undefined,
+    "admin_signin",
+  );
   const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   if (!email || email.length > 254 || !password || Buffer.byteLength(password, "utf8") > 72) {

@@ -20,6 +20,8 @@ Public account onboarding and recovery are served under `/api/v1/auth`: `signup`
 
 Login, staff login, support-PIN login, session refresh/rotation, logout, session retrieval, and password change are also exposed under `/api/v1/auth`. Access tokens last 15 minutes; refresh tokens are stored as hashes in the new `authsessions` collection and rotated on refresh. Set `AUTH_ACCESS_TOKEN_SECRET` to a unique random secret of at least 32 characters. The web client keeps access tokens in memory and uses an HttpOnly refresh cookie; mobile clients identify with `x-client-type: mobile` and keep the returned refresh token in secure device storage.
 
+Cloudflare Turnstile verification is required by the API for account signup and password, Google, staff, support-PIN, and platform-admin sign-in. Set `TURNSTILE_SECRET_KEY` on the API, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` on the web client, and the same public site key as `EXPO_PUBLIC_TURNSTILE_SITE_KEY` in the mobile app. The Turnstile site must allow the deployed web-client hostname.
+
 Authenticated business profile reads, updates, account deletion, and logo upload are at `/api/v1/user/me` and `/api/v1/user/upload-logo`. Configure the Cloudinary values before logo uploads can run. Support PIN generation is `POST /api/v1/security/generate-pin`.
 
 Business APIs are grouped under `/api/v1/business`: business setup/read, customers and their wallets/transactions, staff, cashback settings and transaction entry, campaigns, and business/cashback analytics. The server verifies ownership and role from the access token for every protected request. Wallet balance changes and their ledger entries are committed in one MongoDB transaction. `POST /api/v1/business/wallet/transaction` requires an `Idempotency-Key` header; retries with the same key and request return the original ledger entry without applying the balance change twice.
@@ -75,6 +77,7 @@ The OpenAPI 3.1 endpoint reference is in [`openapi.yaml`](./openapi.yaml).
 | `EMAIL_FROM` | Default server email sender |
 | `ONBOARDING_EMAIL_FROM` | Signup and verification email sender |
 | `CLIENT_APP_URL` | Public web origin used to build email links |
+| `TURNSTILE_SECRET_KEY` | Server-only Cloudflare Turnstile verification secret; required for signup and sign-in |
 | `STORE_BASE_DOMAIN` | Apex domain used to build storefront subdomain links |
 | `DEVELOPER_API_KEY_PEPPER` | Optional stable 32-character minimum secret used to hash API key credentials; keep it private and stable |
 | `PAYSTACK_SECRET_KEY` | Server-only key used to verify Paystack transactions |

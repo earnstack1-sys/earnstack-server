@@ -900,7 +900,7 @@ export const sendInvoice: RequestHandler = async (req, res) => {
     );
   const recipientName = typeof invoice.customerSnapshot.name === "string" ? invoice.customerSnapshot.name : "Customer";
   const businessName = typeof invoice.senderSnapshot.name === "string" ? invoice.senderSnapshot.name : "Your business";
-  if (!env.SENDBYTE_API_KEY)
+  if (!env.RESEND_API_KEY)
     throw new ApiError(
       503,
       "Email delivery is not configured on the server",

@@ -38,7 +38,7 @@ authRouter.post("/refresh", refreshLimit, refreshSession);
 authRouter.post("/logout", logout);
 authRouter.get("/session", authenticate, getAuthSession);
 authRouter.post("/change-password", authenticate, loginLimit, changePassword);
-authRouter.get("/google/start", loginLimit, startGoogleSignIn);
+authRouter.post("/google/start", loginLimit, startGoogleSignIn);
 authRouter.get("/google/callback", loginLimit, googleCallback);
 authRouter.post("/google/exchange", loginLimit, exchangeGoogleHandoff);
 authRouter.post("/google/link/start", authenticate, loginLimit, startGoogleLink);
