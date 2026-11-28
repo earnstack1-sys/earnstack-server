@@ -6,7 +6,7 @@ import { Business } from "../models/Business.js";
 import { User, UserRole } from "../models/User.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/env.js";
-import { sendEmail } from "./email.service.js";
+import { businessEmailFrom, renderEmail, sendEmail } from "./email.service.js";
 import { sendEarnStackCampaignWhatsApp, sendEarnStackSms } from "./customer-messaging.service.js";
 
 export async function ensureCampaignIndexes(): Promise<void> {
@@ -55,8 +55,18 @@ export async function processCampaign(campaignId: string): Promise<void> {
         try {
           if (channel === "email" && customer.email) {
             const unsubscribeUrl = new URL("/api/business/campaigns/unsubscribe", env.CLIENT_APP_URL); unsubscribeUrl.searchParams.set("email", recipient.emailSnapshot!);
-            const emailHtml = `${campaign.html}<div style="margin:24px auto 0;max-width:600px;text-align:center;color:#64748b;font:12px Arial,sans-serif">You received this message as a customer of EarnStack. <a href="${unsubscribeUrl.toString()}" style="color:#475569">Unsubscribe</a></div>`;
-            messageId = await sendEmail({ to: recipient.emailSnapshot!, from: env.SENDBYTE_FROM, subject: campaign.subject, html: emailHtml });
+            const storedContent = campaign.html.trim();
+            const legacyContent = /^<!doctype\s+html/i.test(storedContent)
+              ? storedContent.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? storedContent
+              : storedContent;
+            const emailHtml = renderEmail({
+              title: campaign.subject,
+              recipientName: customer.name,
+              businessName: business.name,
+              contentHtml: legacyContent,
+              unsubscribeUrl: unsubscribeUrl.toString(),
+            });
+            messageId = await sendEmail({ to: recipient.emailSnapshot!, from: businessEmailFrom(business.name), replyTo: business.email, subject: campaign.subject, html: emailHtml });
           } else if (channel === "sms" && customer.phone) {
             messageId = await sendEarnStackSms({ to: recipient.phoneSnapshot!, message: `${campaign.subject}\n${plainMessage}` });
           } else if (channel === "whatsapp" && customer.phone) {

@@ -9,6 +9,7 @@ import { CampaignLog } from "../models/CampaignLog.js";
 import { Invoice } from "../models/Invoice.js";
 import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
+import { escapeEmailHtml } from "../services/email.service.js";
 import { processCampaign } from "../services/campaign.service.js";
 
 function businessScope(req: Parameters<RequestHandler>[0]) {
@@ -19,7 +20,7 @@ const idSchema = z.string().regex(/^[a-fA-F0-9]{24}$/);
 
 export const queueCampaign: RequestHandler = async (req, res) => {
   const { businessId, actorId, canManage } = businessScope(req); if (!canManage) throw new ApiError(403, "A business administrator must create campaigns");
-  const parsed = z.object({ name: z.string().trim().min(2).max(160).optional(), description: z.string().trim().max(1000).optional(), objective: z.string().trim().max(60).optional(), channel: z.enum(["email", "whatsapp", "sms"]).default("email"), subject: z.string().trim().min(1).max(200), html: z.string().trim().min(1).max(100_000), customerIds: z.array(idSchema).min(1).max(5000), scheduledFor: z.string().datetime({ offset: true }).optional() }).safeParse(req.body);
+  const parsed = z.object({ name: z.preprocess((value) => typeof value === "string" && !value.trim() ? undefined : value, z.string().trim().min(2).max(160).optional()), description: z.string().trim().max(1000).optional(), objective: z.string().trim().max(60).optional(), channel: z.enum(["email", "whatsapp", "sms"]).default("email"), subject: z.string().trim().min(1).max(200), html: z.string().trim().min(1).max(100_000), customerIds: z.array(idSchema).min(1).max(5000), scheduledFor: z.string().datetime({ offset: true }).optional() }).safeParse(req.body);
   if (!parsed.success) throw new ApiError(400, parsed.error.issues[0]?.message ?? "Campaign is invalid", "INVALID_CAMPAIGN");
   if (parsed.data.channel === "email" && !env.SENDBYTE_API_KEY) throw new ApiError(503, "EarnStack email delivery is temporarily unavailable", "EMAIL_DELIVERY_UNAVAILABLE");
   if (parsed.data.channel === "sms" && !env.SENDCHAMP_API_KEY) throw new ApiError(503, "EarnStack SMS delivery is temporarily unavailable", "SMS_DELIVERY_UNAVAILABLE");
@@ -41,7 +42,7 @@ export const queueCampaign: RequestHandler = async (req, res) => {
   const scheduledFor = parsed.data.scheduledFor ? new Date(parsed.data.scheduledFor) : undefined;
   if (scheduledFor && scheduledFor.getTime() < Date.now() - 60_000) throw new ApiError(400, "Campaign schedule must be in the future", "INVALID_SCHEDULE");
   let campaign;
-  try { campaign = await Campaign.create({ businessId, name: parsed.data.name ?? parsed.data.subject, description: parsed.data.description, objective: parsed.data.objective ?? "customer_engagement", channel: parsed.data.channel, subject: parsed.data.subject, html: parsed.data.channel === "email" ? buildCampaignTemplate(parsed.data.subject, parsed.data.html) : parsed.data.html, status: scheduledFor ? "scheduled" : "pending", totalRecipients: customers.length, audienceSize: customers.length, sentCount: 0, failedCount: 0, paused: false, scheduledFor, idempotencyHash, requestHash }); }
+  try { campaign = await Campaign.create({ businessId, name: parsed.data.name ?? parsed.data.subject, description: parsed.data.description, objective: parsed.data.objective ?? "customer_engagement", channel: parsed.data.channel, subject: parsed.data.subject, html: parsed.data.channel === "email" ? formatCampaignContent(parsed.data.html) : parsed.data.html, status: scheduledFor ? "scheduled" : "pending", totalRecipients: customers.length, audienceSize: customers.length, sentCount: 0, failedCount: 0, paused: false, scheduledFor, idempotencyHash, requestHash }); }
   catch (error) { if ((error as { code?: number }).code === 11000) { const duplicate = await Campaign.findOne({ businessId, idempotencyHash }).select("+requestHash"); if (duplicate) { if (duplicate.requestHash !== requestHash) throw new ApiError(409, "Idempotency key was already used for a different campaign", "IDEMPOTENCY_KEY_REUSED"); res.json({ success: true, campaign: duplicate, queued: duplicate.totalRecipients, duplicate: true }); return; } } throw error; }
   try {
     await CampaignRecipient.insertMany(customers.map((customer) => ({ businessId, campaignId: campaign._id, customerId: customer._id, nameSnapshot: customer.name, ...(parsed.data.channel === "email" ? { emailSnapshot: customer.email!.toLowerCase() } : {}), ...(parsed.data.channel !== "email" ? { phoneSnapshot: customer.phone } : {}), status: "pending" })), { ordered: true });
@@ -115,9 +116,9 @@ export const getMarketingOverview: RequestHandler = async (req, res) => {
   res.json({ from, to, activeCustomers: audience, campaigns: Object.fromEntries(campaigns.map((x) => [x._id, x.count])), recipients: { ...recipients, sentTotal: (recipients.sent ?? 0) + (recipients.delivered ?? 0) + (recipients.bounced ?? 0) + (recipients.complaint ?? 0) }, issuedInvoiceValue: invoices[0]?.invoiceRevenue ?? 0, newInvoicedCustomers: invoices[0]?.newCustomers?.filter(Boolean).length ?? 0 });
 };
 
-function buildCampaignTemplate(subject: string, content: string): string {
-  const safeSubject = escapeHtml(subject);
-  const safeContent = content.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>").replace(/\n\n/g, "</p><p>").replace(/\n/g, "<br>");
-  return `<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeSubject}</title></head><body style="margin:0;padding:24px;background:#f4f4f4;font-family:Arial,sans-serif"><table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table width="600" cellpadding="0" cellspacing="0" style="max-width:100%;background:#fff;border-radius:8px;overflow:hidden"><tr><td style="background:#FE5D05;padding:20px;text-align:center;color:white"><h1 style="margin:0;font-size:20px">Earnstack</h1></td></tr><tr><td style="padding:30px;color:#333;line-height:1.6;font-size:15px"><p>${safeContent}</p></td></tr></table></td></tr></table></body></html>`;
+function formatCampaignContent(content: string): string {
+  return content.trim().split(/\r?\n\s*\r?\n/).map((paragraph) => {
+    const safe = escapeEmailHtml(paragraph.trim()).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>").replace(/\r?\n/g, "<br>");
+    return safe ? `<p style="margin:0 0 16px">${safe}</p>` : "";
+  }).join("");
 }
-function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!); }

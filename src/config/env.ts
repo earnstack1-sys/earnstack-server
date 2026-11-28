@@ -14,6 +14,7 @@ const envSchema = z.object({
   REQUEST_BODY_LIMIT: z.string().default("1mb"),
   RESEND_API_KEY: z.string().optional(),
   SENDBYTE_API_KEY: z.string().optional(),
+  TURNSTILE_SECRET_KEY: z.string().trim().min(1).optional(),
   SENDBYTE_FROM: z.string().default("EarnStack <hello@mailsend.earnstack.ng>"),
   SENDCHAMP_API_KEY: z.string().optional(),
   SENDCHAMP_SENDER_NAME: z.string().default("Earnstackng"),
